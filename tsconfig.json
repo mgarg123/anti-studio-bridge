@@ -1,0 +1,12 @@
+{
+  "files": [],
+  "references": [
+    { "path": "packages/shared" },
+    { "path": "packages/context-engine" },
+    { "path": "packages/patch-engine" },
+    { "path": "packages/task-engine" },
+    { "path": "packages/browser" },
+    { "path": "packages/mcp-server" },
+    { "path": "apps/cli" }
+  ]
+}

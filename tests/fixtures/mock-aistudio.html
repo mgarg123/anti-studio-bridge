@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Google AI Studio Mock Fixture</title>
+  <style>
+    body { font-family: sans-serif; display: flex; gap: 16px; padding: 16px; }
+    main { flex: 1; }
+    aside { width: 280px; border-left: 1px solid #ccc; padding-left: 16px; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <ms-model-selector>
+        <button id="model-selector-btn" aria-label="Select model">Model Alpha</button>
+      </ms-model-selector>
+    </header>
+
+    <section id="chat-history"></section>
+
+    <section>
+      <button id="sys-inst-btn" aria-label="System instructions">System instructions</button>
+      <textarea id="sys-inst-input" class="hidden" aria-label="System instructions input"></textarea>
+    </section>
+
+    <section>
+      <textarea id="prompt-input" aria-label="Type something" placeholder="Type something"></textarea>
+      <button id="run-btn" aria-label="Run">Run</button>
+      <button id="stop-btn" class="hidden" aria-label="Stop">Stop</button>
+    </section>
+  </main>
+
+  <aside aria-label="Run settings">
+    <h2>Run settings</h2>
+    <div id="thinking-radiogroup" role="radiogroup" aria-label="Thinking level">
+      <button role="radio" aria-checked="false">Low</button>
+      <button role="radio" aria-checked="true">Medium</button>
+      <button role="radio" aria-checked="false">High</button>
+    </div>
+
+    <div id="tools-section">
+      <button aria-label="Expand or collapse tools">expand_more</button>
+      <button role="switch" aria-label="Structured outputs" aria-checked="false"></button>
+      <button role="switch" aria-label="Code execution" aria-checked="false"></button>
+      <button role="switch" aria-label="Function calling" aria-checked="false"></button>
+      <button role="switch" aria-label="Grounding with Google Search" aria-checked="false"></button>
+      <button role="switch" aria-label="Browse the url context" aria-checked="false"></button>
+    </div>
+
+    <div id="advanced-section">
+      <button id="expand-adv-btn" aria-label="Expand or collapse advanced settings">expand_more</button>
+      <div id="adv-body" class="hidden">
+        <mat-select id="media-select" role="combobox" aria-label="Media resolution">Default</mat-select>
+        <input id="stop-seq-input" aria-label="Add stop sequence" placeholder="Add stop..." />
+        <input id="max-tokens-input" type="number" aria-label="Maximum output tokens" value="65536" />
+      </div>
+    </div>
+  </aside>
+
+  <div class="cdk-overlay-container">
+    <div id="model-listbox" role="listbox" class="hidden">
+      <div role="option" aria-selected="true">Model Alpha</div>
+      <div role="option" aria-selected="false">Model Beta</div>
+      <div role="option" aria-selected="false">Model Gamma</div>
+    </div>
+    <div id="media-listbox" role="listbox" class="hidden">
+      <div role="option">Default</div>
+      <div role="option">Low</div>
+      <div role="option">Medium</div>
+      <div role="option">High</div>
+    </div>
+  </div>
+
+  <script>
+    const modelBtn = document.getElementById('model-selector-btn');
+    const modelListbox = document.getElementById('model-listbox');
+    const sysBtn = document.getElementById('sys-inst-btn');
+    const sysInput = document.getElementById('sys-inst-input');
+    const promptInput = document.getElementById('prompt-input');
+    const runBtn = document.getElementById('run-btn');
+    const stopBtn = document.getElementById('stop-btn');
+    const history = document.getElementById('chat-history');
+
+    modelBtn.addEventListener('click', () => {
+      modelListbox.classList.toggle('hidden');
+    });
+
+    modelListbox.querySelectorAll('[role="option"]').forEach((opt) => {
+      opt.addEventListener('click', () => {
+        modelListbox.querySelectorAll('[role="option"]').forEach((o) => o.setAttribute('aria-selected', 'false'));
+        opt.setAttribute('aria-selected', 'true');
+        modelBtn.textContent = opt.textContent;
+        modelListbox.classList.add('hidden');
+      });
+    });
+
+    document.querySelectorAll('#thinking-radiogroup [role="radio"]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#thinking-radiogroup [role="radio"]').forEach((b) => b.setAttribute('aria-checked', 'false'));
+        btn.setAttribute('aria-checked', 'true');
+      });
+    });
+
+    document.querySelectorAll('button[role="switch"]').forEach((sw) => {
+      sw.addEventListener('click', () => {
+        const next = sw.getAttribute('aria-checked') !== 'true';
+        sw.setAttribute('aria-checked', String(next));
+      });
+    });
+
+    const expandAdvBtn = document.getElementById('expand-adv-btn');
+    const advBody = document.getElementById('adv-body');
+    const mediaSelect = document.getElementById('media-select');
+    const mediaListbox = document.getElementById('media-listbox');
+
+    expandAdvBtn.addEventListener('click', () => {
+      advBody.classList.toggle('hidden');
+    });
+
+    mediaSelect.addEventListener('click', () => {
+      mediaListbox.classList.toggle('hidden');
+    });
+
+    mediaListbox.querySelectorAll('[role="option"]').forEach((opt) => {
+      opt.addEventListener('click', () => {
+        mediaSelect.textContent = opt.textContent;
+        mediaListbox.classList.add('hidden');
+      });
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        modelListbox.classList.add('hidden');
+        mediaListbox.classList.add('hidden');
+      }
+    });
+
+    sysBtn.addEventListener('click', () => {
+      sysInput.classList.toggle('hidden');
+    });
+
+    runBtn.addEventListener('click', () => {
+      const prompt = promptInput.value.trim();
+      const model = modelBtn.textContent.trim();
+      const thinking = document.querySelector('#thinking-radiogroup [aria-checked="true"]')?.textContent ?? 'Medium';
+      const sys = sysInput.value.trim();
+
+      runBtn.classList.add('hidden');
+      stopBtn.classList.remove('hidden');
+
+      const turn = document.createElement('ms-chat-turn');
+      turn.setAttribute('data-turn-role', 'model');
+
+      const thought = document.createElement('ms-thought-chunk');
+      thought.textContent = `Thinking at ${thinking} for ${model}`;
+      turn.appendChild(thought);
+
+      const answer = document.createElement('div');
+      answer.textContent = '';
+      turn.appendChild(answer);
+      history.appendChild(turn);
+
+      setTimeout(() => {
+        answer.textContent = `Mock response from ${model} (sys=${sys ? 'yes' : 'no'}): ${prompt}`;
+      }, 150);
+
+      setTimeout(() => {
+        stopBtn.classList.add('hidden');
+        runBtn.classList.remove('hidden');
+      }, 300);
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.env
+.env.local
+.DS_Store
+
+# Runtime data & browser session (keep directory structure, ignore state)
+data/browser-profile/
+data/neon-bridge.db*
+data/tasks/*
+data/results/*
+data/patches/*
+!data/tasks/.gitkeep
+!data/results/.gitkeep
+!data/patches/.gitkeep

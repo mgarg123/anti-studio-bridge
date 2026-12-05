@@ -1,0 +1,319 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import { ContextEngine } from '@neon-bridge/context-engine';
+import {
+  type ContextManifest,
+  type GenerationResult,
+  NeonBridgeError,
+  type TaskError,
+  type TaskRecord,
+  type TaskType,
+} from '@neon-bridge/shared';
+import type { TaskArtifactStore } from '../store/artifacts.js';
+import type { SettingsStore } from '../store/settings-store.js';
+import type { TaskStore } from '../store/sqlite.js';
+
+export interface PrepareTaskParams {
+  taskDescription: string;
+  taskType: TaskType;
+  repositoryRoot?: string;
+  includedFiles?: string[];
+  excludedFiles?: string[];
+  contextBudget?: number;
+  previousTaskId?: string;
+  sliceLargeFiles?: boolean;
+  title?: string;
+}
+
+export interface PreparedTaskOutput {
+  task: TaskRecord;
+  manifest: ContextManifest;
+  summaryMarkdown: string;
+}
+
+export class TaskManager {
+  private readonly contextEngine = new ContextEngine();
+
+  constructor(
+    private readonly taskStore: TaskStore,
+    private readonly artifactStore: TaskArtifactStore,
+    private readonly settingsStore: SettingsStore,
+    private readonly configDir?: string,
+  ) {}
+
+  public prepareTask(params: PrepareTaskParams): PreparedTaskOutput {
+    const settings = this.settingsStore.getSettings();
+    const defaults = this.settingsStore.getDefaults();
+    const taskId = generateTaskId();
+    const title = params.title ?? deriveTitle(params.taskDescription);
+    const budgetTokens = params.contextBudget ?? defaults.defaultContextBudgetTokens;
+    const repositoryRoot = params.repositoryRoot ?? null;
+
+    let promptText: string;
+    let manifest: ContextManifest;
+    let summaryMarkdown: string;
+
+    if (repositoryRoot && fs.existsSync(repositoryRoot)) {
+      const previousFileHashes = this.loadPriorFileHashes(params.previousTaskId);
+      const bundle = this.contextEngine.buildBundle({
+        repositoryRoot,
+        taskDescription: params.taskDescription,
+        taskType: params.taskType,
+        includedFiles: params.includedFiles,
+        excludedFiles: params.excludedFiles,
+        budgetTokens,
+        configDir: this.configDir,
+        sliceLargeFiles: params.sliceLargeFiles,
+        previousFileHashes,
+      });
+      promptText = bundle.promptText;
+      manifest = bundle.manifest;
+      summaryMarkdown = [
+        `# Task ${taskId}: ${title}`,
+        `- Type: ${params.taskType}`,
+        `- Model: ${settings.selectedModel ?? '(currently active in AI Studio)'}`,
+        `- Thinking: ${settings.thinkingLevel ?? 'Default'}`,
+        '',
+        bundle.summaryMarkdown,
+      ].join('\n');
+    } else {
+      promptText = buildDelegationPrompt(params.taskType, params.taskDescription);
+      const estimatedTokens = Math.max(1, Math.ceil(promptText.length / 4));
+      manifest = {
+        repositoryRoot: repositoryRoot ?? process.cwd(),
+        taskType: params.taskType,
+        budgetTokens,
+        estimatedTokens,
+        tokenCountNote: 'estimated',
+        files: [],
+        warnings: repositoryRoot
+          ? [`Repository root "${repositoryRoot}" not found; prepared prompt without repository context.`]
+          : ['No repository_root specified; prepared prompt without repository files.'],
+        generatedAt: new Date().toISOString(),
+      };
+      summaryMarkdown = [
+        `# Task ${taskId}: ${title}`,
+        `- Type: ${params.taskType}`,
+        `- Model: ${settings.selectedModel ?? '(currently active in AI Studio)'}`,
+        `- Thinking: ${settings.thinkingLevel ?? 'Default'}`,
+        `- Estimated prompt tokens: ~${estimatedTokens} (estimated)`,
+      ].join('\n');
+    }
+
+    const artifactPaths = this.artifactStore.writePreparedArtifacts(
+      taskId,
+      promptText,
+      manifest,
+      summaryMarkdown,
+    );
+
+    const submissionHash = computeSubmissionHash({
+      taskType: params.taskType,
+      promptText,
+      selectedModel: settings.selectedModel,
+      thinkingLevel: settings.thinkingLevel,
+      systemInstructions: this.settingsStore.resolveEffectiveSystemInstructions(settings),
+    });
+
+    const created = this.taskStore.createTask(
+      {
+        id: taskId,
+        taskType: params.taskType,
+        title,
+        description: params.taskDescription,
+        repositoryRoot,
+        selectedModel: settings.selectedModel,
+        thinkingLevel: settings.thinkingLevel,
+        presetName: settings.presetName,
+        systemProfileId: settings.systemProfileId,
+        promptPath: artifactPaths.promptPath,
+        contextManifestPath: artifactPaths.contextManifestPath,
+        contextSummaryPath: artifactPaths.contextSummaryPath,
+        submissionHash,
+      },
+      'CREATED',
+    );
+
+    const ready = this.taskStore.transitionTask(created.id, 'READY', {
+      message: 'Task prompt and manifest prepared',
+    });
+    this.artifactStore.syncTaskSnapshot(ready);
+
+    this.taskStore.upsertTelemetry({
+      taskId: ready.id,
+      taskType: ready.taskType,
+      modelUsed: ready.selectedModel,
+      thinkingLevel: ready.thinkingLevel,
+      status: ready.status,
+      estimatedPromptTokens: manifest.estimatedTokens,
+      filesBundled: manifest.files.length,
+      filesSliced: manifest.files.filter((f) => f.sliced).length,
+    });
+
+    return {
+      task: ready,
+      manifest,
+      summaryMarkdown,
+    };
+  }
+
+  public beginSubmission(taskId: string, forceResubmit = false): TaskRecord {
+    const task = this.taskStore.getTaskOrThrow(taskId);
+
+    if (task.status === 'SUBMITTING' || task.status === 'GENERATING') {
+      throw new NeonBridgeError(
+        'DUPLICATE_SUBMISSION',
+        `Task ${taskId} is already in progress (${task.status})`,
+      );
+    }
+
+    if (task.status === 'COMPLETED' && !forceResubmit) {
+      throw new NeonBridgeError(
+        'DUPLICATE_SUBMISSION',
+        `Task ${taskId} is already COMPLETED. Pass force_resubmit=true or prepare a new task.`,
+      );
+    }
+
+    if (!forceResubmit && task.submissionHash) {
+      const prior = this.taskStore.findCompletedBySubmissionHash(task.submissionHash);
+      if (prior && prior.id !== task.id) {
+        throw new NeonBridgeError(
+          'DUPLICATE_SUBMISSION',
+          `An identical task (${prior.id}) has already completed. Pass force_resubmit=true to run anyway.`,
+          { details: { existingTaskId: prior.id } },
+        );
+      }
+    }
+
+    if (task.status === 'FAILED') {
+      this.taskStore.transitionTask(task.id, 'READY', {
+        message: 'Retrying previously failed task',
+        error: null,
+      });
+    }
+
+    const submitting = this.taskStore.transitionTask(task.id, 'SUBMITTING', {
+      message: 'Submitting task to Google AI Studio',
+    });
+    this.artifactStore.syncTaskSnapshot(submitting);
+    return submitting;
+  }
+
+  public markGenerating(taskId: string, selectedModel: string | null): TaskRecord {
+    const updated = this.taskStore.transitionTask(taskId, 'GENERATING', {
+      message: 'AI Studio generation started',
+      selectedModel,
+    });
+    this.artifactStore.syncTaskSnapshot(updated);
+    return updated;
+  }
+
+  public completeTask(taskId: string, result: GenerationResult): TaskRecord {
+    const current = this.taskStore.getTaskOrThrow(taskId);
+    const { resultPath, patchPath } = this.artifactStore.writeGenerationResult(current, result);
+    const completed = this.taskStore.transitionTask(taskId, 'COMPLETED', {
+      message: `Completed in ${result.durationMs}ms`,
+      selectedModel: result.modelUsed,
+      thinkingLevel: result.thinkingLevel,
+      resultPath,
+      patchPath,
+    });
+    this.artifactStore.syncTaskSnapshot(completed);
+
+    const compactSummary = this.artifactStore.readResult(completed, 'compact');
+    this.taskStore.upsertTelemetry({
+      taskId: completed.id,
+      taskType: completed.taskType,
+      modelUsed: completed.selectedModel,
+      thinkingLevel: completed.thinkingLevel,
+      status: completed.status,
+      compactResponseChars: compactSummary.text.length,
+      fullResponseChars: result.responseText.length,
+      durationMs: result.durationMs,
+      errorCode: null,
+    });
+
+    return completed;
+  }
+
+  public failTask(taskId: string, error: TaskError): TaskRecord {
+    const current = this.taskStore.getTask(taskId);
+    if (!current || current.status === 'COMPLETED' || current.status === 'CANCELLED') {
+      return current ?? this.taskStore.getTaskOrThrow(taskId);
+    }
+    const failed = this.taskStore.transitionTask(taskId, 'FAILED', {
+      message: error.message,
+      error,
+    });
+    this.artifactStore.syncTaskSnapshot(failed);
+
+    this.taskStore.upsertTelemetry({
+      taskId: failed.id,
+      taskType: failed.taskType,
+      modelUsed: failed.selectedModel,
+      thinkingLevel: failed.thinkingLevel,
+      status: failed.status,
+      errorCode: error.code,
+    });
+
+    return failed;
+  }
+
+  public cancelTask(taskId: string, reason = 'Cancelled by user'): TaskRecord {
+    const cancelled = this.taskStore.transitionTask(taskId, 'CANCELLED', {
+      message: reason,
+    });
+    this.artifactStore.syncTaskSnapshot(cancelled);
+    return cancelled;
+  }
+
+  private loadPriorFileHashes(previousTaskId?: string): Map<string, string> | undefined {
+    if (!previousTaskId) {
+      return undefined;
+    }
+    const prior = this.taskStore.getTask(previousTaskId);
+    if (!prior?.contextManifestPath || !fs.existsSync(prior.contextManifestPath)) {
+      return undefined;
+    }
+    try {
+      const manifest = JSON.parse(
+        fs.readFileSync(prior.contextManifestPath, 'utf8'),
+      ) as ContextManifest;
+      const hashes = new Map<string, string>();
+      for (const entry of manifest.files) {
+        if (entry.sha256) {
+          hashes.set(entry.relativePath, entry.sha256);
+        }
+      }
+      return hashes;
+    } catch {
+      return undefined;
+    }
+  }
+}
+
+export function generateTaskId(): string {
+  const ts = new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14);
+  const rand = crypto.randomBytes(3).toString('hex');
+  return `task_${ts}_${rand}`;
+}
+
+function deriveTitle(description: string): string {
+  const firstLine = description.trim().split('\n')[0] ?? 'Untitled Task';
+  return firstLine.length > 80 ? `${firstLine.slice(0, 77)}...` : firstLine;
+}
+
+function buildDelegationPrompt(taskType: TaskType, description: string): string {
+  return [
+    `Task Type: ${taskType}`,
+    '',
+    description.trim(),
+  ].join('\n');
+}
+
+function computeSubmissionHash(payload: Record<string, unknown>): string {
+  return crypto
+    .createHash('sha256')
+    .update(JSON.stringify(payload))
+    .digest('hex');
+}

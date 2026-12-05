@@ -1,0 +1,383 @@
+import fs from 'node:fs';
+import type { McpServer } from '@modelcontextprotocol/server';
+import { z } from 'zod';
+import {
+  GetResultInputSchema,
+  ListTasksInputSchema,
+  NeonBridgeError,
+  PlanTaskInputSchema,
+  PrepareTaskInputSchema,
+  RouteTaskInputSchema,
+  SubmitTaskInputSchema,
+  TaskIdInputSchema,
+  toNeonBridgeError,
+} from '@neon-bridge/shared';
+import {
+  planTaskDeterministically,
+  routeTaskDeterministically,
+} from '@neon-bridge/task-engine';
+import { type NeonRuntimeContext, errorResult, jsonTextResult } from './tool-helpers.js';
+
+export function registerTaskTools(server: McpServer, ctx: NeonRuntimeContext): void {
+  server.registerTool(
+    'neon_route_task',
+    {
+      title: 'Route Neon Task Deterministically',
+      description:
+        'Determine optimal preset, system instruction profile, thinking level, and context budget for a task using local rule-based routing (zero LLM quota).',
+      inputSchema: RouteTaskInputSchema,
+    },
+    async (input) => {
+      try {
+        const decision = routeTaskDeterministically({
+          taskType: input.task_type,
+          taskDescription: input.task_description,
+        });
+        if (input.apply_settings) {
+          ctx.settingsStore.updateSettings({
+            presetName: decision.recommendedPreset,
+            systemProfileId: decision.recommendedProfileId,
+            thinkingLevel: decision.recommendedThinkingLevel,
+          });
+        }
+        return jsonTextResult({
+          ...decision,
+          applied: input.apply_settings,
+        });
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    'neon_plan_task',
+    {
+      title: 'Plan Multi-Step Delegation',
+      description:
+        'Analyze repository context size for a task and split oversized workloads into budget-bounded sequential sub-tasks deterministically.',
+      inputSchema: PlanTaskInputSchema,
+    },
+    async (input) => {
+      try {
+        const defaults = ctx.settingsStore.getDefaults();
+        const plan = planTaskDeterministically({
+          repositoryRoot: input.repository_root,
+          taskDescription: input.task_description,
+          taskType: input.task_type,
+          budgetTokens: input.context_budget ?? defaults.defaultContextBudgetTokens,
+          configDir: ctx.paths.configDir,
+          includedFiles: input.included_files,
+          excludedFiles: input.excluded_files,
+        });
+        return jsonTextResult(plan);
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    'neon_prepare_task',
+    {
+      title: 'Prepare Neon Task',
+      description:
+        'Prepare a task prompt and manifest locally in SQLite and data/tasks/, returning a compact manifest and task_id.',
+      inputSchema: PrepareTaskInputSchema,
+    },
+    async (input) => {
+      try {
+        let routingDecision = null;
+        let effectiveBudget = input.context_budget;
+
+        if (input.auto_route) {
+          routingDecision = routeTaskDeterministically({
+            taskType: input.task_type,
+            taskDescription: input.task_description,
+          });
+          ctx.settingsStore.updateSettings({
+            presetName: routingDecision.recommendedPreset,
+            systemProfileId: routingDecision.recommendedProfileId,
+            thinkingLevel: routingDecision.recommendedThinkingLevel,
+          });
+          if (!effectiveBudget) {
+            effectiveBudget = routingDecision.recommendedContextBudget;
+          }
+        }
+
+        const prepared = ctx.taskManager.prepareTask({
+          taskDescription: input.task_description,
+          taskType: input.task_type,
+          ...(input.repository_root ? { repositoryRoot: input.repository_root } : {}),
+          ...(input.included_files ? { includedFiles: input.included_files } : {}),
+          ...(input.excluded_files ? { excludedFiles: input.excluded_files } : {}),
+          ...(effectiveBudget ? { contextBudget: effectiveBudget } : {}),
+          ...(input.previous_task_id ? { previousTaskId: input.previous_task_id } : {}),
+          sliceLargeFiles: input.slice_large_files,
+          ...(input.title ? { title: input.title } : {}),
+        });
+
+        return jsonTextResult({
+          task_id: prepared.task.id,
+          status: prepared.task.status,
+          estimatedTokens: prepared.manifest.estimatedTokens,
+          budgetTokens: prepared.manifest.budgetTokens,
+          tokenCountNote: prepared.manifest.tokenCountNote,
+          ...(routingDecision ? { autoRouting: routingDecision } : {}),
+          selectedFiles: prepared.manifest.files.map((f) => ({
+            path: f.relativePath,
+            lines: f.lineCount,
+            estTokens: f.estimatedTokens,
+            reason: f.reason,
+          })),
+          warnings: prepared.manifest.warnings,
+        });
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    'neon_inspect_context',
+    {
+      title: 'Inspect Prepared Task Context',
+      description:
+        'Inspect the exact file manifest, token estimates, and summary prepared for a task before submitting to AI Studio.',
+      inputSchema: z.object({
+        task_id: z.string().min(1).max(128),
+        include_prompt_preview: z.boolean().optional(),
+      }),
+    },
+    async ({ task_id, include_prompt_preview }) => {
+      try {
+        const task = ctx.taskStore.getTaskOrThrow(task_id);
+        const manifest =
+          task.contextManifestPath && fs.existsSync(task.contextManifestPath)
+            ? (JSON.parse(fs.readFileSync(task.contextManifestPath, 'utf8')) as unknown)
+            : null;
+        const summary =
+          task.contextSummaryPath && fs.existsSync(task.contextSummaryPath)
+            ? fs.readFileSync(task.contextSummaryPath, 'utf8')
+            : null;
+        const promptPreview =
+          include_prompt_preview && fs.existsSync(task.promptPath)
+            ? fs.readFileSync(task.promptPath, 'utf8').slice(0, 4000)
+            : undefined;
+        return jsonTextResult({
+          task_id: task.id,
+          status: task.status,
+          promptPath: task.promptPath,
+          manifest,
+          summary,
+          ...(promptPreview !== undefined ? { promptPreview } : {}),
+        });
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    'neon_submit_task',
+    {
+      title: 'Submit Neon Task',
+      description:
+        'Queue and submit a previously prepared task to Google AI Studio. Supports priority ordering, follow-up thread continuation, and async polling.',
+      inputSchema: SubmitTaskInputSchema,
+    },
+    async (input) => {
+      try {
+        const task = ctx.taskManager.beginSubmission(input.task_id, input.force_resubmit);
+        const settings = ctx.settingsStore.getSettings();
+        const defaults = ctx.settingsStore.getDefaults();
+        const promptText = ctx.artifactStore.readPrompt(task);
+        const systemInstructions = ctx.settingsStore.resolveEffectiveSystemInstructions(settings);
+        const requestedModel = task.selectedModel ?? settings.selectedModel;
+        const thinkingLevel = task.thinkingLevel ?? settings.thinkingLevel;
+        const timeoutMs = input.timeout_ms ?? defaults.generationTimeoutMs;
+
+        const queued = ctx.taskQueue.enqueue(
+          task.id,
+          async (signal) => {
+            try {
+              const result = await ctx.browserClient.executePrompt(
+                {
+                  taskId: task.id,
+                  promptText,
+                  requestedModel,
+                  thinkingLevel,
+                  systemInstructions,
+                  tools: settings.tools,
+                  advanced: settings.advanced,
+                  timeoutMs,
+                  newChat: !input.continue_session,
+                  signal,
+                },
+                (activeModel) => {
+                  ctx.taskManager.markGenerating(task.id, activeModel);
+                },
+              );
+              ctx.taskManager.completeTask(task.id, result);
+            } catch (err) {
+              const bridgeErr = toNeonBridgeError(err);
+              if (bridgeErr.code === 'TASK_CANCELLED') {
+                ctx.taskManager.cancelTask(task.id, bridgeErr.message);
+              } else {
+                ctx.taskManager.failTask(task.id, {
+                  code: bridgeErr.code,
+                  message: bridgeErr.message,
+                  ...(bridgeErr.details ? { details: bridgeErr.details } : {}),
+                });
+              }
+              throw bridgeErr;
+            }
+          },
+          input.priority,
+        );
+
+        if (!input.wait_for_completion) {
+          queued.promise.catch(() => undefined);
+          return jsonTextResult({
+            task_id: task.id,
+            status: 'SUBMITTING',
+            queuePosition: queued.position,
+            message:
+              'Task queued for execution. Poll neon_get_task_status and retrieve via neon_get_result.',
+          });
+        }
+
+        await queued.promise;
+        const completed = ctx.taskStore.getTaskOrThrow(task.id);
+        const compact = ctx.artifactStore.readResult(completed, 'compact');
+
+        return {
+          content: [{ type: 'text' as const, text: compact.text }],
+        };
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    'neon_cancel_task',
+    {
+      title: 'Cancel Neon Task',
+      description:
+        'Cancel a queued, submitting, or generating Neon Bridge task (stopping live AI Studio generation if active).',
+      inputSchema: TaskIdInputSchema,
+    },
+    async ({ task_id }) => {
+      try {
+        const task = ctx.taskStore.getTaskOrThrow(task_id);
+        const queueCancel = ctx.taskQueue.cancel(task_id);
+
+        if (queueCancel === 'cancelled_queued') {
+          const cancelled = ctx.taskManager.cancelTask(task_id, 'Cancelled while queued');
+          return jsonTextResult({
+            cancelled: true,
+            task_id: cancelled.id,
+            status: cancelled.status,
+          });
+        }
+
+        if (queueCancel === 'aborted_active') {
+          // Wait briefly for active promise catch handler to persist CANCELLED state
+          await new Promise((r) => setTimeout(r, 400));
+          const updated = ctx.taskStore.getTaskOrThrow(task_id);
+          return jsonTextResult({
+            cancelled: updated.status === 'CANCELLED',
+            task_id: updated.id,
+            status: updated.status,
+          });
+        }
+
+        if (task.status === 'COMPLETED' || task.status === 'CANCELLED') {
+          throw new NeonBridgeError(
+            'INVALID_STATE_TRANSITION',
+            `Cannot cancel task ${task_id} because it is already ${task.status}.`,
+          );
+        }
+
+        const cancelled = ctx.taskManager.cancelTask(task_id, 'Cancelled via neon_cancel_task');
+        return jsonTextResult({
+          cancelled: true,
+          task_id: cancelled.id,
+          status: cancelled.status,
+        });
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    'neon_get_task_status',
+    {
+      title: 'Get Neon Task Status',
+      description: 'Retrieve the current execution status and metadata of a Neon Bridge task.',
+      inputSchema: TaskIdInputSchema,
+    },
+    async ({ task_id }) => {
+      try {
+        const task = ctx.taskStore.getTaskOrThrow(task_id);
+        return jsonTextResult(task);
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    'neon_get_result',
+    {
+      title: 'Get Neon Task Result',
+      description: 'Retrieve a completed task response in compact (default) or full mode.',
+      inputSchema: GetResultInputSchema,
+    },
+    async ({ task_id, mode }) => {
+      try {
+        const task = ctx.taskStore.getTaskOrThrow(task_id);
+        const result = ctx.artifactStore.readResult(task, mode);
+        return {
+          content: [{ type: 'text' as const, text: result.text }],
+        };
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    'neon_list_tasks',
+    {
+      title: 'List Neon Tasks',
+      description: 'List recent Neon Bridge tasks stored in local SQLite persistence.',
+      inputSchema: ListTasksInputSchema,
+    },
+    async ({ status, limit }) => {
+      try {
+        const tasks = ctx.taskStore.listTasks({
+          ...(status ? { status } : {}),
+          limit,
+        });
+        return jsonTextResult({
+          count: tasks.length,
+          tasks: tasks.map((t) => ({
+            id: t.id,
+            taskType: t.taskType,
+            title: t.title,
+            status: t.status,
+            selectedModel: t.selectedModel,
+            thinkingLevel: t.thinkingLevel,
+            createdAt: t.createdAt,
+            completedAt: t.completedAt,
+          })),
+        });
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+}

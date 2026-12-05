@@ -1,0 +1,268 @@
+import type { Locator, Page } from 'playwright';
+import { NeonBridgeError } from '@neon-bridge/shared';
+
+export interface DomDiagnostics {
+  url: string;
+  title: string;
+  buttons: string[];
+  comboboxes: string[];
+  textboxes: string[];
+  headings: string[];
+}
+
+export const AI_STUDIO_SELECTORS = {
+  // Prompt editor / input candidates (visible playground)
+  promptInputCandidates: [
+    'textarea[aria-label="Enter a prompt"]',
+    'textarea[aria-label*="Enter a prompt" i]',
+    'textarea[aria-label*="Type something" i]',
+    'textarea[aria-label*="prompt" i]',
+    'textarea[placeholder*="Type something" i]',
+    'textarea[placeholder*="Start typing" i]',
+    'ms-prompt-input-wrapper textarea',
+    'ms-autosize-textarea textarea',
+    'div[contenteditable="true"][aria-label*="prompt" i]',
+    'div[contenteditable="true"][role="textbox"]',
+    'main textarea',
+  ],
+
+  // Run / Submit button candidates
+  runButtonCandidates: [
+    'button[aria-label="Run"]',
+    'button[aria-label*="Run prompt" i]',
+    'ms-run-button button',
+    'button:has-text("Run")',
+  ],
+
+  // Stop / Cancel generation button candidates
+  stopButtonCandidates: [
+    'button[aria-label*="Stop" i]',
+    'ms-run-button button:has-text("Stop")',
+    'button:has-text("Stop")',
+  ],
+
+  // Model selector trigger button/combobox candidates
+  modelSelectorCandidates: [
+    'ms-model-selector button',
+    'ms-model-selector [role="combobox"]',
+    'button[aria-label*="Select model" i]',
+    'button[aria-label*="Model" i]',
+    '[data-test-id="model-selector"]',
+    '[role="combobox"][aria-label*="model" i]',
+  ],
+
+  // Model options inside opened picker/menu/dialog/drawer
+  modelOptionCandidates: [
+    'ms-model-carousel-row button:not([aria-label="Star model"]):not([aria-label="Copy to clipboard"])',
+    'ms-model-selector-modal [role="option"]',
+    'ms-model-selector-modal button',
+    '.cdk-overlay-container [role="option"]',
+    '.cdk-overlay-container [role="menuitem"]',
+    '[role="listbox"] [role="option"]',
+    'mat-option',
+  ],
+  modelSelectorCloseCandidates: [
+    'button[aria-label="Close panel"]',
+  ],
+
+  // Run settings drawer/panel toggle & container
+  runSettingsToggleCandidates: [
+    'button[aria-label*="Run settings" i]',
+    'button[aria-label*="Toggle run settings" i]',
+    'button[aria-label*="Settings" i]',
+  ],
+  runSettingsContainerCandidates: [
+    'ms-run-settings',
+    '[aria-label*="Run settings" i]',
+    'aside',
+  ],
+
+  // System instructions trigger & textarea
+  systemInstructionsButtonCandidates: [
+    'button[aria-label*="System instructions" i]',
+    'button:has-text("System instructions")',
+    'ms-system-instructions button',
+  ],
+  systemInstructionsInputCandidates: [
+    'textarea[aria-label*="System instructions" i]',
+    'textarea[placeholder*="System instructions" i]',
+    'ms-system-instructions textarea',
+    '[aria-label*="System instructions" i] textarea',
+    '[aria-label*="System instructions" i][contenteditable="true"]',
+  ],
+
+  // Thinking level controls
+  thinkingControlCandidates: [
+    'ms-thinking-level [role="combobox"]',
+    'ms-thinking-level mat-select',
+    'mat-select[aria-label*="Thinking Level" i]',
+    '[aria-label*="Thinking level" i]',
+    'button[aria-label*="Thinking" i]',
+    '[role="radiogroup"][aria-label*="Thinking" i]',
+  ],
+
+  // Tools toggles
+  toolsExpandCandidates: [
+    'button[aria-label="Expand or collapse tools"]',
+  ],
+  toolSwitchCandidates: {
+    structuredOutputs: [
+      'button[role="switch"][aria-label="Structured outputs"]',
+      'button[role="switch"][aria-label*="Structured output" i]',
+    ],
+    codeExecution: [
+      'button[role="switch"][aria-label="Code execution"]',
+      'button[role="switch"][aria-label*="Code execution" i]',
+    ],
+    functionCalling: [
+      'button[role="switch"][aria-label="Function calling"]',
+      'button[role="switch"][aria-label*="Function calling" i]',
+    ],
+    googleSearchGrounding: [
+      'button[role="switch"][aria-label="Grounding with Google Search"]',
+      'button[role="switch"][aria-label*="Google Search" i]',
+    ],
+    urlContext: [
+      'button[role="switch"][aria-label="Browse the url context"]',
+      'button[role="switch"][aria-label*="url context" i]',
+    ],
+  },
+
+  // Advanced settings controls
+  advancedExpandCandidates: [
+    'button[aria-label="Expand or collapse advanced settings"]',
+  ],
+  mediaResolutionCandidates: [
+    'mat-select[aria-label="Media resolution"]',
+    '[role="combobox"][aria-label*="Media resolution" i]',
+  ],
+  maxOutputTokensCandidates: [
+    'input[aria-label="Maximum output tokens"]',
+    'input[aria-label*="output tokens" i]',
+  ],
+  stopSequenceInputCandidates: [
+    'input[aria-label="Add stop sequence"]',
+    'input[placeholder*="Add stop" i]',
+  ],
+  safetySettingsButtonCandidates: [
+    'button[aria-label="Edit safety settings"]',
+  ],
+  safetySettingsCloseCandidates: [
+    'button[aria-label="Close Run Safety Settings"]',
+  ],
+  temperatureCandidates: [
+    'input[aria-label="Temperature"]',
+    'input[type="number"][aria-label*="Temperature" i]',
+    '[role="slider"][aria-label*="Temperature" i]',
+  ],
+
+  // Chat turn / response containers
+  modelTurnCandidates: [
+    'ms-chat-turn[data-turn-role="model"]',
+    'ms-chat-turn:has([data-turn-role="model"])',
+    '[data-turn-role="model"]',
+    '.model-prompt-container',
+    'ms-chat-turn',
+  ],
+
+  // Thought / thinking block inside a model turn
+  thoughtBlockCandidates: [
+    'ms-thought-chunk',
+    '[data-testid*="thought" i]',
+    'details:has-text("Thought")',
+    '.thought-container',
+  ],
+
+  // Login / Sign-in indicators
+  loginIndicatorCandidates: [
+    'a:has-text("Sign in")',
+    'button:has-text("Sign in")',
+    'button:has-text("Sign in to Google AI Studio")',
+  ],
+
+  // Anti-bot / CAPTCHA / Challenge indicators
+  challengeIndicatorCandidates: [
+    'iframe[src*="recaptcha"]',
+    'iframe[title*="reCAPTCHA" i]',
+    'iframe[src*="turnstile"]',
+    '[id*="captcha" i]',
+    'text=/verify you are human|unusual traffic|confirm you.re not a robot/i',
+  ],
+} as const;
+
+export async function findFirstVisibleLocator(
+  page: Page,
+  selectors: readonly string[],
+  timeoutMs = 1500,
+): Promise<Locator | null> {
+  for (const selector of selectors) {
+    const locator = page.locator(selector).first();
+    try {
+      const visible = await locator.isVisible({ timeout: Math.min(timeoutMs, 400) });
+      if (visible) {
+        return locator;
+      }
+    } catch {
+      // Ignore invalid or detached locator and continue to next candidate
+    }
+  }
+  return null;
+}
+
+export async function collectDomDiagnostics(page: Page): Promise<DomDiagnostics> {
+  try {
+    return await page.evaluate(() => {
+      const collectText = (selector: string, limit: number): string[] => {
+        const els = Array.from(document.querySelectorAll(selector));
+        return els
+          .slice(0, limit)
+          .map((el) => {
+            const aria = el.getAttribute('aria-label') ?? '';
+            const text = (el.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
+            const tag = el.tagName.toLowerCase();
+            return aria ? `${tag}[aria-label="${aria}"] (${text})` : `${tag}: ${text}`;
+          })
+          .filter(Boolean);
+      };
+
+      return {
+        url: window.location.href,
+        title: document.title,
+        buttons: collectText('button', 25),
+        comboboxes: collectText('[role="combobox"], select, mat-select', 15),
+        textboxes: collectText('textarea, [contenteditable="true"], [role="textbox"]', 15),
+        headings: collectText('h1, h2, h3', 10),
+      };
+    });
+  } catch {
+    return {
+      url: page.url(),
+      title: '',
+      buttons: [],
+      comboboxes: [],
+      textboxes: [],
+      headings: [],
+    };
+  }
+}
+
+export async function buildSelectorDriftError(
+  page: Page,
+  what: string,
+  triedSelectors: readonly string[],
+): Promise<NeonBridgeError> {
+  const diagnostics = await collectDomDiagnostics(page);
+  return new NeonBridgeError(
+    'SELECTOR_DRIFT',
+    `Could not locate ${what} in Google AI Studio UI`,
+    {
+      details: {
+        what,
+        triedSelectors: [...triedSelectors],
+        diagnostics,
+      },
+      remediation:
+        'Google AI Studio UI may have changed or did not finish loading. Inspect diagnostics to update selectors.',
+    },
+  );
+}

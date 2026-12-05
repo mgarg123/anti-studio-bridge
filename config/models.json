@@ -1,0 +1,150 @@
+{
+  "lastDiscoveredAt": "2026-12-05T17:25:51.926Z",
+  "discoveredModels": [
+    {
+      "name": "Gemini 4 Neon",
+      "identifier": "gemini-4-neon",
+      "description": "Frontier-level intelligence with fast end-to-end task completion across complex software engineering, analytical, and science workflows.",
+      "selected": true
+    },
+    {
+      "name": "Gemini 4 Hydrogen",
+      "identifier": "gemini-4-hydrogen",
+      "description": "An efficient model with cutting-edge intelligence for fast, dependable execution across coding, agentic workflows, and multimodal knowledge work.",
+      "selected": false
+    },
+    {
+      "name": "Gemini 4 Carbon",
+      "identifier": "gemini-4-carbon",
+      "description": "Our most intelligent frontier model built for sustained long-horizon agentic tasks across coding, knowledge work, and science.",
+      "selected": false
+    },
+    {
+      "name": "Gemini 4 Argon",
+      "identifier": "gemini-4-argon",
+      "description": "A highly capable model, built to solve complex problems with depth and precision across real-world software engineering and knowledge work.",
+      "selected": false
+    },
+    {
+      "name": "Gemini 3.8 Flash",
+      "identifier": "gemini-3.8-flash",
+      "description": "Our most intelligent Flash model, engineered for long-horizon software engineering, autonomous agents, and complex enterprise workflows.",
+      "selected": false
+    },
+    {
+      "name": "Gemini Decision 1",
+      "identifier": "gemini-decision-1",
+      "description": "Our new decision model, built for fast, calibrated yes/no, choice, and rubric decisions across text, images, audio, video, and PDFs.",
+      "selected": false
+    },
+    {
+      "name": "Gemini 3.8 Flash TTS",
+      "identifier": "gemini-3.8-flash-tts",
+      "description": "Flagship TTS model for Voice Design and dual-speaker screenplay control. Prompt custom vocal personas, direct line-by-line delivery, and add vocal bursts. Text in / Audio out • Input: $0.50 / Output: $9.00",
+      "selected": false
+    },
+    {
+      "name": "Gemini 3.5 Flash Lite",
+      "identifier": "gemini-3.5-flash-lite",
+      "description": "Our fastest, most cost-effective 3.5 model for high-throughput execution.",
+      "selected": false
+    },
+    {
+      "name": "Gemini 3.1 Pro Preview",
+      "identifier": "gemini-3.1-pro-preview",
+      "description": "Our previous-generation Pro model for complex reasoning, multimodal understanding, and general coding tasks. <=200K tokens • Input: $2.00 / Output: $12.00 > 200K tokens • Input: $4.00 / Output: $18.00",
+      "selected": false
+    },
+    {
+      "name": "Gemini 3.1 Flash Lite",
+      "identifier": "gemini-3.1-flash-lite",
+      "description": "Our most cost-efficient model, optimized for high-volume agentic tasks, translation, and simple data processing. Text, image and video • Input: $0.25 / Output: $1.50 Audio • Input: $0.50 / Output: $1.50",
+      "selected": false
+    },
+    {
+      "name": "Gemini 3 Flash Preview",
+      "identifier": "gemini-3-flash-preview",
+      "description": "Our legacy Flash model, providing baseline speed and intelligence.",
+      "selected": false
+    },
+    {
+      "name": "Nano Banana 2.1",
+      "identifier": "gemini-nano-banana-2.1",
+      "description": "Gemini Nano Banana 2.1 High-quality image generation and editing model with enhanced factuality, visual fidelity, and multi-turn consistency at Flash scale. Text • Input: $1.50 / Output: $7.50 Image • Input: $1.50 / Outp",
+      "selected": false
+    },
+    {
+      "name": "Nano Banana 2 Lite",
+      "identifier": "gemini-3.1-flash-lite-image",
+      "description": "Gemini 3.1 Flash Lite Image Our smallest and most cost effective image generation and editing model, built for at scale usage. Text • Input: $0.25 / Output: $1.50 Image (*Output per image) • Input: $0.25 / Output: $0.033",
+      "selected": false
+    },
+    {
+      "name": "Nano Banana Pro",
+      "identifier": "gemini-3-pro-image",
+      "description": "Gemini 3 Pro Image State-of-the-art image generation and editing model. Text • Input: $2.00 / Output: $12.00 Image (*Output per image) • Input: $2.00 / Output: $0.134",
+      "selected": false
+    },
+    {
+      "name": "Gemini 3.5 Transcribe",
+      "identifier": "gemini-3.5-transcribe",
+      "description": "Our specialized, high-accuracy speech-to-text model optimized for processing pre-recorded files and static payloads. Engineered to deliver deep, structured transcripts with rich archival metadata. Audio • Input: $2.00 / ",
+      "selected": false
+    },
+    {
+      "name": "Gemini Pro Latest",
+      "identifier": "gemini-pro-latest",
+      "description": "Points to gemini-3.1-pro-preview An alias to our latest Pro model which changes over time. <=200K tokens • Input: $2.00 / Output: $12.00 > 200K tokens • Input: $4.00 / Output: $18.00",
+      "selected": false
+    },
+    {
+      "name": "Gemini Flash Latest",
+      "identifier": "gemini-flash-latest",
+      "description": "Points to gemini-3.8-flash An alias to our latest Flash model which changes over time.",
+      "selected": false
+    },
+    {
+      "name": "Gemini Flash-Lite Latest",
+      "identifier": "gemini-flash-lite-latest",
+      "description": "Points to gemini-3.5-flash-lite An alias to our latest Flash-Lite model which changes over time.",
+      "selected": false
+    },
+    {
+      "name": "Gemini Robotics-ER 2 Preview",
+      "identifier": "gemini-robotics-er-2-preview",
+      "description": "Embodied reasoning model delivering advanced video understanding, spatial reasoning, multi-step tool orchestration, and multi-robot collaboration for robotics tasks.",
+      "selected": false
+    },
+    {
+      "name": "Gemini 4 Live",
+      "identifier": "gemini-4-live",
+      "description": "Our low-latency, real-time dialogue model optimized for fluid, uninterrupted conversations with optional thinking and seamless, background async function calling. Text • Input: $0.75 / Output: $4.50 Audio • Input: $3.00 ",
+      "selected": false
+    },
+    {
+      "name": "Gemini 4 Live Translate",
+      "identifier": "gemini-4-live-translate",
+      "description": "Real-time speech-to-speech translation for 70+ languages. Starts translating while the speaker is still talking, keeps the speaker's voice or uses a preset voice, and auto-detects the spoken language for two-way conversa",
+      "selected": false
+    },
+    {
+      "name": "Gemini 3.5 Transcribe Live",
+      "identifier": "gemini-3.5-transcribe-live",
+      "description": "Our ultra-low latency, real-time streaming speech-to-text model. Engineered to transcribe live audio inputs on-the-fly with rapid-fire textual updates. Audio • Input: $3.50 / Output: $21.00",
+      "selected": false
+    },
+    {
+      "name": "Genie 4",
+      "identifier": "genie-4",
+      "description": "Our first real-time interactive world model. Generate, explore, and direct dynamic 3D-consistent video and native audio environments on the fly using text prompts, a starting reference image, and live keyboard and mouse ",
+      "selected": false
+    },
+    {
+      "name": "Gemini Omni 1.2 Flash",
+      "identifier": "gemini-omni-1.2-flash",
+      "description": "Generate and edit up to 15 seconds of video with native audio from text, images and video, with stronger character and subject consistency. Text, Image, Video • Input: $1.50 / Output: $9.00 Video • Output: $12.00",
+      "selected": false
+    }
+  ],
+  "notes": "Populated dynamically from the visible Google AI Studio interface via neon_list_models."
+}

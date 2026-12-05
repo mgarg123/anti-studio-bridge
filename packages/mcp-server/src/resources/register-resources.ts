@@ -1,0 +1,100 @@
+import { ResourceTemplate, type McpServer } from '@modelcontextprotocol/server';
+import { buildAnalyticsReport, getArtifactDirectoryDiskSummary } from '@neon-bridge/task-engine';
+import type { NeonRuntimeContext } from '../tools/tool-helpers.js';
+
+export function registerNeonResources(server: McpServer, ctx: NeonRuntimeContext): void {
+  server.registerResource(
+    'analytics-summary',
+    'neon://analytics/summary',
+    {
+      title: 'Neon Bridge Analytics Summary',
+      description: 'Local task usage telemetry, error breakdown, and estimated quota savings.',
+      mimeType: 'application/json',
+    },
+    async (uri) => {
+      const report = buildAnalyticsReport(ctx.taskStore);
+      const disk = getArtifactDirectoryDiskSummary(ctx.paths);
+      return {
+        contents: [
+          {
+            uri: uri.href,
+            mimeType: 'application/json',
+            text: JSON.stringify({ ...report, disk }, null, 2),
+          },
+        ],
+      };
+    },
+  );
+
+  server.registerResource(
+    'task-response',
+    new ResourceTemplate('neon://tasks/{taskId}/response', { list: undefined }),
+    {
+      title: 'Neon Task Full Response',
+      description: 'Full markdown response produced by the selected AI Studio model.',
+      mimeType: 'text/markdown',
+    },
+    async (uri, variables) => {
+      const taskId = String(variables['taskId'] ?? '');
+      const task = ctx.taskStore.getTaskOrThrow(taskId);
+      const res = ctx.artifactStore.readResult(task, 'full');
+      return {
+        contents: [
+          {
+            uri: uri.href,
+            mimeType: 'text/markdown',
+            text: res.text,
+          },
+        ],
+      };
+    },
+  );
+
+  server.registerResource(
+    'task-patch',
+    new ResourceTemplate('neon://tasks/{taskId}/patch', { list: undefined }),
+    {
+      title: 'Neon Task Patch',
+      description: 'Unified diff patch extracted from the AI Studio response.',
+      mimeType: 'text/x-diff',
+    },
+    async (uri, variables) => {
+      const taskId = String(variables['taskId'] ?? '');
+      const task = ctx.taskStore.getTaskOrThrow(taskId);
+      const patch = ctx.artifactStore.readPatch(task);
+      return {
+        contents: [
+          {
+            uri: uri.href,
+            mimeType: 'text/x-diff',
+            text: patch,
+          },
+        ],
+      };
+    },
+  );
+
+  server.registerResource(
+    'task-manifest',
+    new ResourceTemplate('neon://tasks/{taskId}/manifest', { list: undefined }),
+    {
+      title: 'Neon Task Context Manifest',
+      description: 'JSON manifest of files, line counts, and estimated tokens prepared for the task.',
+      mimeType: 'application/json',
+    },
+    async (uri, variables) => {
+      const taskId = String(variables['taskId'] ?? '');
+      const task = ctx.taskStore.getTaskOrThrow(taskId);
+      const text = ctx.artifactStore.readContextManifest(task);
+      return {
+        contents: [
+          {
+            uri: uri.href,
+            mimeType: 'application/json',
+            text,
+          },
+        ],
+      };
+    },
+  );
+}

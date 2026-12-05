@@ -1,0 +1,168 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { chromium } from 'playwright';
+import { describe, expect, it } from 'vitest';
+import { NeonBridgeError } from '@neon-bridge/shared';
+import {
+  AiStudioClient,
+  AiStudioModelManager,
+  AiStudioNavigator,
+  AiStudioSettingsManager,
+  BrowserSessionManager,
+  resolveChromeExecutable,
+} from '@neon-bridge/browser';
+
+const fixturePath = path.resolve(process.cwd(), 'tests/fixtures/mock-aistudio.html');
+const executablePath = resolveChromeExecutable() ?? undefined;
+
+describe('browser automation against mock AI Studio fixture', () => {
+  it('discovers models, applies settings, submits prompt, and extracts response', async () => {
+    const browser = await chromium.launch({
+      headless: true,
+      ...(executablePath ? { executablePath } : {}),
+    });
+    try {
+      const page = await browser.newPage();
+      await page.goto(`file://${fixturePath}`);
+
+      const navigator = new AiStudioNavigator();
+      const navState = await navigator.inspectState(page);
+      expect(navState.authState).toBe('authenticated');
+      expect(navState.pageState).toBe('playground_ready');
+
+      const modelManager = new AiStudioModelManager();
+      const models = await modelManager.discoverModels(page);
+      expect(models.map((m) => m.name)).toEqual(['Model Alpha', 'Model Beta', 'Model Gamma']);
+
+      const settingsManager = new AiStudioSettingsManager();
+      const levels = await settingsManager.discoverThinkingLevels(page);
+      expect(levels).toEqual(['Low', 'Medium', 'High']);
+
+      const discovered = await settingsManager.discoverRunSettings(page, 'Model Alpha');
+      expect(discovered.tools.googleSearchGrounding.available).toBe(true);
+      expect(discovered.advanced.maxOutputTokens.current).toBe(65536);
+      expect(discovered.advanced.mediaResolution.options).toEqual([
+        'Default',
+        'Low',
+        'Medium',
+        'High',
+      ]);
+      expect(discovered.advanced.temperature.available).toBe(false);
+
+      // Unsupported thinking level must fail explicitly without silent fallback
+      await expect(
+        settingsManager.applyThinkingLevel(page, 'Extra High'),
+      ).rejects.toThrowError(NeonBridgeError);
+
+      // Unsupported advanced setting (temperature) must fail explicitly without silent fallback
+      await expect(
+        settingsManager.applyAdvancedSettings(page, { temperature: 0.5 }),
+      ).rejects.toThrowError(NeonBridgeError);
+
+      const client = new AiStudioClient({ profileDir: '/tmp/unused' });
+      let generatingObserved = false;
+      const result = await client.executeOnPage(
+        page,
+        {
+          taskId: 'task_mock_1',
+          promptText: 'Hello mock Neon',
+          requestedModel: 'Model Beta',
+          thinkingLevel: 'High',
+          systemInstructions: 'Be concise.',
+          tools: { googleSearchGrounding: true, codeExecution: true },
+          advanced: { mediaResolution: 'Low', maxOutputTokens: 8192 },
+          timeoutMs: 10_000,
+        },
+        Date.now(),
+        () => {
+          generatingObserved = true;
+        },
+      );
+
+      expect(generatingObserved).toBe(true);
+      expect(result.modelUsed).toBe('Model Beta');
+      expect(result.thinkingLevel).toBe('High');
+      expect(result.appliedSettings.toolsApplied).toEqual({
+        googleSearchGrounding: true,
+        codeExecution: true,
+      });
+      expect(result.appliedSettings.advancedApplied.mediaResolution).toBe('Low');
+      expect(result.appliedSettings.advancedApplied.maxOutputTokens).toBe(8192);
+      expect(result.thinkingText).toContain('Thinking at High for Model Beta');
+      expect(result.responseText).toContain('Mock response from Model Beta (sys=yes): Hello mock Neon');
+    } finally {
+      await browser.close();
+    }
+  }, 30_000);
+
+  it('detects login_required and challenge_required states safely', async () => {
+    const browser = await chromium.launch({
+      headless: true,
+      ...(executablePath ? { executablePath } : {}),
+    });
+    try {
+      const page = await browser.newPage();
+      const navigator = new AiStudioNavigator();
+
+      await page.setContent('<html><body><button>Sign in</button></body></html>');
+      const loginState = await navigator.inspectState(page);
+      expect(loginState.authState).toBe('login_required');
+
+      await page.setContent(
+        '<html><body><p>Please verify you are human before continuing.</p></body></html>',
+      );
+      const challengeState = await navigator.inspectState(page);
+      expect(challengeState.authState).toBe('challenge_required');
+    } finally {
+      await browser.close();
+    }
+  }, 20_000);
+
+  it('cancels in-flight execution when AbortSignal triggers', async () => {
+    const browser = await chromium.launch({
+      headless: true,
+      ...(executablePath ? { executablePath } : {}),
+    });
+    try {
+      const page = await browser.newPage();
+      await page.goto(`file://${fixturePath}`);
+
+      const client = new AiStudioClient({ profileDir: '/tmp/unused' });
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), 50);
+
+      await expect(
+        client.executeOnPage(page, {
+          taskId: 'task_cancel_1',
+          promptText: 'Cancel me',
+          requestedModel: null,
+          thinkingLevel: null,
+          systemInstructions: null,
+          signal: controller.signal,
+          timeoutMs: 5000,
+        }),
+      ).rejects.toThrowError(NeonBridgeError);
+    } finally {
+      await browser.close();
+    }
+  }, 20_000);
+
+  it('rejects launching a persistent Chrome profile locked by a live SingletonLock PID', async () => {
+    const tmpProfile = fs.mkdtempSync(path.join(os.tmpdir(), 'neon-lock-test-'));
+    try {
+      fs.symlinkSync(`${os.hostname()}-999999`, path.join(tmpProfile, 'SingletonLock'));
+      // Fake lock for another live PID (parent pid or pid 1 is alive, while 999999 would not be unless unlucky; use process.ppid)
+      fs.unlinkSync(path.join(tmpProfile, 'SingletonLock'));
+      const livePid = process.ppid > 0 && process.ppid !== process.pid ? process.ppid : 1;
+      fs.symlinkSync(`${os.hostname()}-${livePid}`, path.join(tmpProfile, 'SingletonLock'));
+
+      const session = new BrowserSessionManager({ profileDir: tmpProfile, headless: true });
+      await expect(session.launch()).rejects.toMatchObject({
+        code: 'BROWSER_NOT_AVAILABLE',
+      });
+    } finally {
+      fs.rmSync(tmpProfile, { recursive: true, force: true });
+    }
+  });
+});

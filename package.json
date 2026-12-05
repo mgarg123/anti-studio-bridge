@@ -1,0 +1,32 @@
+{
+  "name": "neon-bridge",
+  "version": "0.1.0",
+  "description": "Local AI Engineering Delegation Platform bridging Antigravity IDE to Google AI Studio via Playwright and MCP",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b --noEmit || tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "clean": "rm -rf packages/*/dist apps/*/dist tsconfig.tsbuildinfo packages/*/tsconfig.tsbuildinfo apps/*/tsconfig.tsbuildinfo",
+    "cli": "node apps/cli/dist/index.js",
+    "mcp": "node packages/mcp-server/dist/index.js",
+    "install:global": "node apps/cli/dist/index.js install",
+    "uninstall:global": "node apps/cli/dist/index.js uninstall",
+    "doctor": "node apps/cli/dist/index.js doctor"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/node": "^24.0.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

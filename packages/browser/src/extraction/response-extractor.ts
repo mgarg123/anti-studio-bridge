@@ -1,0 +1,153 @@
+import type { Locator, Page } from 'playwright';
+import { NeonBridgeError, createLogger } from '@neon-bridge/shared';
+import {
+  AI_STUDIO_SELECTORS,
+  findFirstVisibleLocator,
+} from '../ai-studio/selectors.js';
+
+const logger = createLogger('browser:extraction');
+
+export interface ExtractedResponse {
+  responseText: string;
+  thinkingText: string | null;
+}
+
+export class ResponseExtractor {
+  public async waitForCompletionAndExtract(
+    page: Page,
+    previousTurnCount: number,
+    timeoutMs = 300_000,
+    signal?: AbortSignal,
+  ): Promise<ExtractedResponse> {
+    const deadline = Date.now() + timeoutMs;
+    let lastSnapshot = '';
+    let stableCount = 0;
+
+    while (Date.now() < deadline) {
+      if (signal?.aborted) {
+        const stopBtn = await findFirstVisibleLocator(
+          page,
+          AI_STUDIO_SELECTORS.stopButtonCandidates,
+          300,
+        );
+        if (stopBtn) {
+          await stopBtn.click().catch(() => undefined);
+        }
+        throw new NeonBridgeError('TASK_CANCELLED', 'Task generation was cancelled by user.');
+      }
+
+      await this.checkForErrorBanner(page);
+
+      const stopButton = await findFirstVisibleLocator(
+        page,
+        AI_STUDIO_SELECTORS.stopButtonCandidates,
+        250,
+      );
+      const isGenerating = stopButton !== null;
+
+      const extracted = await this.tryExtractLatestTurn(page, previousTurnCount);
+
+      if (!isGenerating && extracted && extracted.responseText.trim().length > 0) {
+        if (extracted.responseText === lastSnapshot) {
+          stableCount += 1;
+        } else {
+          lastSnapshot = extracted.responseText;
+          stableCount = 0;
+        }
+
+        if (stableCount >= 2) {
+          logger.info(
+            {
+              responseLength: extracted.responseText.length,
+              hasThinking: Boolean(extracted.thinkingText),
+            },
+            'AI Studio generation completed and extracted',
+          );
+          return extracted;
+        }
+      }
+
+      await page.waitForTimeout(700);
+    }
+
+    throw new NeonBridgeError(
+      'GENERATION_TIMEOUT',
+      `Timed out waiting for AI Studio generation completion after ${timeoutMs}ms.`,
+    );
+  }
+
+  public async tryExtractLatestTurn(
+    page: Page,
+    previousTurnCount: number,
+  ): Promise<ExtractedResponse | null> {
+    const turnLocator = await this.resolveLatestTurnLocator(page, previousTurnCount);
+    if (!turnLocator) {
+      return null;
+    }
+
+    const thinkingText = await this.extractThoughtText(turnLocator);
+    const fullText = (await turnLocator.innerText().catch(() => '')).trim();
+    if (!fullText) {
+      return null;
+    }
+
+    let responseText = fullText;
+    if (thinkingText && responseText.startsWith(thinkingText)) {
+      responseText = responseText.slice(thinkingText.length).trim();
+    }
+
+    // Strip common UI chrome labels from turn container and code-block toolbars
+    responseText = responseText
+      .replace(/^Model(?:\s+\d{1,2}:\d{2}(?:\s*[AP]M)?)?\s*\n+/i, '')
+      .replace(/(?:^|\n)code\n[^\n]{1,30}\ndownload\n(?:expand_less|expand_more)(?:\ncontent_copy)?\n/gi, '\n')
+      .replace(/\n(thumb_up|thumb_down|content_copy|more_vert|Copy code)(\s*\n|$)/g, '\n')
+      .trim();
+
+    return {
+      responseText,
+      thinkingText,
+    };
+  }
+
+  private async resolveLatestTurnLocator(
+    page: Page,
+    previousTurnCount: number,
+  ): Promise<Locator | null> {
+    for (const selector of AI_STUDIO_SELECTORS.modelTurnCandidates) {
+      const locator = page.locator(selector);
+      const count = await locator.count().catch(() => 0);
+      if (count > previousTurnCount) {
+        return locator.nth(count - 1);
+      }
+    }
+    return null;
+  }
+
+  private async extractThoughtText(turnLocator: Locator): Promise<string | null> {
+    for (const selector of AI_STUDIO_SELECTORS.thoughtBlockCandidates) {
+      const thought = turnLocator.locator(selector).first();
+      const visible = await thought.isVisible().catch(() => false);
+      if (visible) {
+        const text = (await thought.innerText().catch(() => '')).trim();
+        if (text.length > 0) {
+          return text;
+        }
+      }
+    }
+    return null;
+  }
+
+  private async checkForErrorBanner(page: Page): Promise<void> {
+    const errorLocator = page
+      .locator('[role="alert"], .error-banner, ms-error-banner')
+      .first();
+    const visible = await errorLocator.isVisible().catch(() => false);
+    if (!visible) {
+      return;
+    }
+    const text = (await errorLocator.innerText().catch(() => '')).trim();
+    if (text && /error|quota|rate limit|failed|blocked|something went wrong/i.test(text)) {
+      throw new NeonBridgeError('EXTRACTION_FAILED', `AI Studio reported an error: ${text}`);
+    }
+  }
+}

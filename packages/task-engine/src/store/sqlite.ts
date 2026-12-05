@@ -1,0 +1,564 @@
+import Database from 'better-sqlite3';
+import path from 'node:path';
+import {
+  NeonBridgeError,
+  type TaskError,
+  type TaskRecord,
+  type TaskStatus,
+  type TaskType,
+  type ThinkingLevel,
+  VALID_TASK_TRANSITIONS,
+  ensureDirExists,
+} from '@neon-bridge/shared';
+
+interface TaskRow {
+  id: string;
+  task_type: string;
+  title: string;
+  description: string;
+  repository_root: string | null;
+  status: string;
+  selected_model: string | null;
+  thinking_level: string | null;
+  preset_name: string | null;
+  system_profile_id: string | null;
+  prompt_path: string;
+  context_manifest_path: string | null;
+  context_summary_path: string | null;
+  result_path: string | null;
+  patch_path: string | null;
+  submission_hash: string | null;
+  error_json: string | null;
+  created_at: string;
+  updated_at: string;
+  submitted_at: string | null;
+  completed_at: string | null;
+}
+
+export interface CreateTaskInput {
+  id: string;
+  taskType: TaskType;
+  title: string;
+  description: string;
+  repositoryRoot: string | null;
+  selectedModel: string | null;
+  thinkingLevel: ThinkingLevel | null;
+  presetName: string | null;
+  systemProfileId: string | null;
+  promptPath: string;
+  contextManifestPath: string | null;
+  contextSummaryPath: string | null;
+  submissionHash: string | null;
+}
+
+export class TaskStore {
+  private readonly db: Database.Database;
+
+  constructor(databasePath: string) {
+    ensureDirExists(path.dirname(databasePath));
+    this.db = new Database(databasePath);
+    this.db.pragma('journal_mode = WAL');
+    this.db.pragma('foreign_keys = ON');
+    this.migrate();
+    this.reconcileInterruptedTasks();
+  }
+
+  /**
+   * Marks any orphaned SUBMITTING/GENERATING tasks from a prior crashed process as FAILED.
+   */
+  public reconcileInterruptedTasks(): number {
+    const now = new Date().toISOString();
+    const orphaned = this.db
+      .prepare("SELECT id, status FROM tasks WHERE status IN ('SUBMITTING', 'GENERATING')")
+      .all() as Array<{ id: string; status: TaskStatus }>;
+
+    if (orphaned.length === 0) {
+      return 0;
+    }
+
+    const updateStmt = this.db.prepare(`
+      UPDATE tasks SET
+        status = 'FAILED',
+        error_json = @errorJson,
+        completed_at = @now,
+        updated_at = @now
+      WHERE id = @id
+    `);
+    const eventStmt = this.db.prepare(`
+      INSERT INTO task_events (task_id, from_status, to_status, message, created_at)
+      VALUES (?, ?, 'FAILED', ?, ?)
+    `);
+
+    const tx = this.db.transaction(() => {
+      for (const row of orphaned) {
+        const errorJson = JSON.stringify({
+          code: 'SERVER_RESTARTED',
+          message: `Task interrupted while in ${row.status} due to server restart.`,
+        });
+        updateStmt.run({ id: row.id, errorJson, now });
+        eventStmt.run(
+          row.id,
+          row.status,
+          'Reconciled interrupted task after server restart',
+          now,
+        );
+      }
+    });
+    tx();
+    return orphaned.length;
+  }
+
+  private migrate(): void {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS tasks (
+        id TEXT PRIMARY KEY,
+        task_type TEXT NOT NULL,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL,
+        repository_root TEXT,
+        status TEXT NOT NULL,
+        selected_model TEXT,
+        thinking_level TEXT,
+        preset_name TEXT,
+        system_profile_id TEXT,
+        prompt_path TEXT NOT NULL,
+        context_manifest_path TEXT,
+        context_summary_path TEXT,
+        result_path TEXT,
+        patch_path TEXT,
+        submission_hash TEXT,
+        error_json TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        submitted_at TEXT,
+        completed_at TEXT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_tasks_status_created
+        ON tasks (status, created_at DESC);
+
+      CREATE INDEX IF NOT EXISTS idx_tasks_submission_hash
+        ON tasks (submission_hash);
+
+      CREATE TABLE IF NOT EXISTS task_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        task_id TEXT NOT NULL,
+        from_status TEXT,
+        to_status TEXT NOT NULL,
+        message TEXT,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+      );
+
+      CREATE TABLE IF NOT EXISTS runtime_settings (
+        key TEXT PRIMARY KEY,
+        value_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS task_telemetry (
+        task_id TEXT PRIMARY KEY,
+        task_type TEXT NOT NULL,
+        model_used TEXT,
+        thinking_level TEXT,
+        status TEXT NOT NULL,
+        estimated_prompt_tokens INTEGER NOT NULL DEFAULT 0,
+        files_bundled INTEGER NOT NULL DEFAULT 0,
+        files_sliced INTEGER NOT NULL DEFAULT 0,
+        compact_response_chars INTEGER NOT NULL DEFAULT 0,
+        full_response_chars INTEGER NOT NULL DEFAULT 0,
+        duration_ms INTEGER NOT NULL DEFAULT 0,
+        error_code TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_telemetry_created
+        ON task_telemetry (created_at DESC);
+    `);
+
+    this.backfillMissingTelemetry();
+  }
+
+  private backfillMissingTelemetry(): void {
+    const missing = this.db
+      .prepare(
+        `SELECT id, task_type, selected_model, thinking_level, status, error_json, created_at, updated_at
+         FROM tasks
+         WHERE id NOT IN (SELECT task_id FROM task_telemetry)`,
+      )
+      .all() as Array<Record<string, unknown>>;
+
+    if (missing.length === 0) {
+      return;
+    }
+
+    const insertStmt = this.db.prepare(
+      `INSERT OR IGNORE INTO task_telemetry (
+         task_id, task_type, model_used, thinking_level, status,
+         estimated_prompt_tokens, files_bundled, files_sliced,
+         compact_response_chars, full_response_chars, duration_ms,
+         error_code, created_at, updated_at
+       ) VALUES (
+         @taskId, @taskType, @modelUsed, @thinkingLevel, @status,
+         0, 0, 0, 0, 0, 0,
+         @errorCode, @createdAt, @updatedAt
+       )`,
+    );
+
+    const tx = this.db.transaction(() => {
+      for (const row of missing) {
+        let errorCode: string | null = null;
+        if (typeof row['error_json'] === 'string' && row['error_json']) {
+          try {
+            const parsed = JSON.parse(row['error_json']) as { code?: unknown };
+            if (typeof parsed.code === 'string') {
+              errorCode = parsed.code;
+            }
+          } catch {
+            // Ignore malformed historical error JSON
+          }
+        }
+        insertStmt.run({
+          taskId: String(row['id']),
+          taskType: String(row['task_type']),
+          modelUsed: (row['selected_model'] as string | null) ?? null,
+          thinkingLevel: (row['thinking_level'] as string | null) ?? null,
+          status: String(row['status']),
+          errorCode,
+          createdAt: String(row['created_at']),
+          updatedAt: String(row['updated_at']),
+        });
+      }
+    });
+    tx();
+  }
+
+  public createTask(input: CreateTaskInput, initialStatus: TaskStatus = 'CREATED'): TaskRecord {
+    const now = new Date().toISOString();
+    const insertTask = this.db.prepare(`
+      INSERT INTO tasks (
+        id, task_type, title, description, repository_root, status,
+        selected_model, thinking_level, preset_name, system_profile_id,
+        prompt_path, context_manifest_path, context_summary_path,
+        submission_hash, created_at, updated_at
+      ) VALUES (
+        @id, @taskType, @title, @description, @repositoryRoot, @status,
+        @selectedModel, @thinkingLevel, @presetName, @systemProfileId,
+        @promptPath, @contextManifestPath, @contextSummaryPath,
+        @submissionHash, @now, @now
+      )
+    `);
+    const insertEvent = this.db.prepare(`
+      INSERT INTO task_events (task_id, from_status, to_status, message, created_at)
+      VALUES (?, NULL, ?, ?, ?)
+    `);
+
+    const tx = this.db.transaction(() => {
+      insertTask.run({
+        ...input,
+        status: initialStatus,
+        now,
+      });
+      insertEvent.run(input.id, initialStatus, 'Task created', now);
+    });
+    tx();
+
+    return this.getTaskOrThrow(input.id);
+  }
+
+  public getTask(taskId: string): TaskRecord | null {
+    const row = this.db
+      .prepare('SELECT * FROM tasks WHERE id = ?')
+      .get(taskId) as TaskRow | undefined;
+    return row ? this.mapRow(row) : null;
+  }
+
+  public getTaskOrThrow(taskId: string): TaskRecord {
+    const task = this.getTask(taskId);
+    if (!task) {
+      throw new NeonBridgeError('NOT_FOUND', `Task not found: ${taskId}`);
+    }
+    return task;
+  }
+
+  public listTasks(options?: { status?: TaskStatus; limit?: number }): TaskRecord[] {
+    const limit = options?.limit ?? 20;
+    const rows = options?.status
+      ? (this.db
+          .prepare('SELECT * FROM tasks WHERE status = ? ORDER BY created_at DESC LIMIT ?')
+          .all(options.status, limit) as TaskRow[])
+      : (this.db
+          .prepare('SELECT * FROM tasks ORDER BY created_at DESC LIMIT ?')
+          .all(limit) as TaskRow[]);
+    return rows.map((row) => this.mapRow(row));
+  }
+
+  public findCompletedBySubmissionHash(submissionHash: string): TaskRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT * FROM tasks
+         WHERE submission_hash = ? AND status = 'COMPLETED'
+         ORDER BY completed_at DESC LIMIT 1`,
+      )
+      .get(submissionHash) as TaskRow | undefined;
+    return row ? this.mapRow(row) : null;
+  }
+
+  public transitionTask(
+    taskId: string,
+    toStatus: TaskStatus,
+    options?: {
+      message?: string;
+      selectedModel?: string | null;
+      thinkingLevel?: ThinkingLevel | null;
+      resultPath?: string | null;
+      patchPath?: string | null;
+      error?: TaskError | null;
+    },
+  ): TaskRecord {
+    const now = new Date().toISOString();
+
+    const tx = this.db.transaction(() => {
+      const current = this.getTaskOrThrow(taskId);
+      const allowed = VALID_TASK_TRANSITIONS[current.status];
+      if (!allowed.includes(toStatus)) {
+        throw new NeonBridgeError(
+          'INVALID_STATE_TRANSITION',
+          `Cannot transition task ${taskId} from ${current.status} to ${toStatus}`,
+          { details: { taskId, from: current.status, to: toStatus } },
+        );
+      }
+
+      const submittedAt =
+        toStatus === 'SUBMITTING' ? (current.submittedAt ?? now) : current.submittedAt;
+      const completedAt =
+        toStatus === 'COMPLETED' || toStatus === 'FAILED' || toStatus === 'CANCELLED'
+          ? now
+          : current.completedAt;
+
+      this.db
+        .prepare(
+          `UPDATE tasks SET
+            status = @status,
+            selected_model = @selectedModel,
+            thinking_level = @thinkingLevel,
+            result_path = @resultPath,
+            patch_path = @patchPath,
+            error_json = @errorJson,
+            submitted_at = @submittedAt,
+            completed_at = @completedAt,
+            updated_at = @updatedAt
+          WHERE id = @id`,
+        )
+        .run({
+          id: taskId,
+          status: toStatus,
+          selectedModel:
+            options?.selectedModel !== undefined
+              ? options.selectedModel
+              : current.selectedModel,
+          thinkingLevel:
+            options?.thinkingLevel !== undefined
+              ? options.thinkingLevel
+              : current.thinkingLevel,
+          resultPath:
+            options?.resultPath !== undefined ? options.resultPath : current.resultPath,
+          patchPath:
+            options?.patchPath !== undefined ? options.patchPath : current.patchPath,
+          errorJson:
+            options?.error !== undefined
+              ? options.error
+                ? JSON.stringify(options.error)
+                : null
+              : current.error
+                ? JSON.stringify(current.error)
+                : null,
+          submittedAt,
+          completedAt,
+          updatedAt: now,
+        });
+
+      this.db
+        .prepare(
+          `INSERT INTO task_events (task_id, from_status, to_status, message, created_at)
+           VALUES (?, ?, ?, ?, ?)`,
+        )
+        .run(taskId, current.status, toStatus, options?.message ?? null, now);
+    });
+
+    tx();
+    return this.getTaskOrThrow(taskId);
+  }
+
+  public getSetting<T>(key: string): T | null {
+    const row = this.db
+      .prepare('SELECT value_json FROM runtime_settings WHERE key = ?')
+      .get(key) as { value_json: string } | undefined;
+    if (!row) {
+      return null;
+    }
+    return JSON.parse(row.value_json) as T;
+  }
+
+  public setSetting(key: string, value: unknown): void {
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO runtime_settings (key, value_json, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET
+           value_json = excluded.value_json,
+           updated_at = excluded.updated_at`,
+      )
+      .run(key, JSON.stringify(value), now);
+  }
+
+  public upsertTelemetry(entry: {
+    taskId: string;
+    taskType: TaskType;
+    modelUsed?: string | null;
+    thinkingLevel?: ThinkingLevel | null;
+    status: TaskStatus;
+    estimatedPromptTokens?: number;
+    filesBundled?: number;
+    filesSliced?: number;
+    compactResponseChars?: number;
+    fullResponseChars?: number;
+    durationMs?: number;
+    errorCode?: string | null;
+  }): void {
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO task_telemetry (
+          task_id, task_type, model_used, thinking_level, status,
+          estimated_prompt_tokens, files_bundled, files_sliced,
+          compact_response_chars, full_response_chars, duration_ms, error_code,
+          created_at, updated_at
+        ) VALUES (
+          @taskId, @taskType, @modelUsed, @thinkingLevel, @status,
+          @estimatedPromptTokens, @filesBundled, @filesSliced,
+          @compactResponseChars, @fullResponseChars, @durationMs, @errorCode,
+          @now, @now
+        )
+        ON CONFLICT(task_id) DO UPDATE SET
+          model_used = COALESCE(excluded.model_used, task_telemetry.model_used),
+          thinking_level = COALESCE(excluded.thinking_level, task_telemetry.thinking_level),
+          status = excluded.status,
+          estimated_prompt_tokens = CASE WHEN excluded.estimated_prompt_tokens > 0 THEN excluded.estimated_prompt_tokens ELSE task_telemetry.estimated_prompt_tokens END,
+          files_bundled = CASE WHEN excluded.files_bundled > 0 THEN excluded.files_bundled ELSE task_telemetry.files_bundled END,
+          files_sliced = CASE WHEN excluded.files_sliced > 0 THEN excluded.files_sliced ELSE task_telemetry.files_sliced END,
+          compact_response_chars = CASE WHEN excluded.compact_response_chars > 0 THEN excluded.compact_response_chars ELSE task_telemetry.compact_response_chars END,
+          full_response_chars = CASE WHEN excluded.full_response_chars > 0 THEN excluded.full_response_chars ELSE task_telemetry.full_response_chars END,
+          duration_ms = CASE WHEN excluded.duration_ms > 0 THEN excluded.duration_ms ELSE task_telemetry.duration_ms END,
+          error_code = excluded.error_code,
+          updated_at = excluded.updated_at`,
+      )
+      .run({
+        taskId: entry.taskId,
+        taskType: entry.taskType,
+        modelUsed: entry.modelUsed ?? null,
+        thinkingLevel: entry.thinkingLevel ?? null,
+        status: entry.status,
+        estimatedPromptTokens: entry.estimatedPromptTokens ?? 0,
+        filesBundled: entry.filesBundled ?? 0,
+        filesSliced: entry.filesSliced ?? 0,
+        compactResponseChars: entry.compactResponseChars ?? 0,
+        fullResponseChars: entry.fullResponseChars ?? 0,
+        durationMs: entry.durationMs ?? 0,
+        errorCode: entry.errorCode ?? null,
+        now,
+      });
+  }
+
+  public listTelemetry(sinceIso?: string): Array<{
+    taskId: string;
+    taskType: string;
+    modelUsed: string | null;
+    thinkingLevel: string | null;
+    status: string;
+    estimatedPromptTokens: number;
+    filesBundled: number;
+    filesSliced: number;
+    compactResponseChars: number;
+    fullResponseChars: number;
+    durationMs: number;
+    errorCode: string | null;
+    createdAt: string;
+  }> {
+    const rows = sinceIso
+      ? (this.db
+          .prepare(
+            'SELECT * FROM task_telemetry WHERE created_at >= ? ORDER BY created_at DESC',
+          )
+          .all(sinceIso) as Array<Record<string, unknown>>)
+      : (this.db
+          .prepare('SELECT * FROM task_telemetry ORDER BY created_at DESC')
+          .all() as Array<Record<string, unknown>>);
+
+    return rows.map((r) => ({
+      taskId: String(r['task_id']),
+      taskType: String(r['task_type']),
+      modelUsed: (r['model_used'] as string | null) ?? null,
+      thinkingLevel: (r['thinking_level'] as string | null) ?? null,
+      status: String(r['status']),
+      estimatedPromptTokens: Number(r['estimated_prompt_tokens'] ?? 0),
+      filesBundled: Number(r['files_bundled'] ?? 0),
+      filesSliced: Number(r['files_sliced'] ?? 0),
+      compactResponseChars: Number(r['compact_response_chars'] ?? 0),
+      fullResponseChars: Number(r['full_response_chars'] ?? 0),
+      durationMs: Number(r['duration_ms'] ?? 0),
+      errorCode: (r['error_code'] as string | null) ?? null,
+      createdAt: String(r['created_at']),
+    }));
+  }
+
+  public deleteTaskRow(taskId: string): boolean {
+    const info = this.db.prepare('DELETE FROM tasks WHERE id = ?').run(taskId);
+    return info.changes > 0;
+  }
+
+  public listTasksOlderThan(cutoffIso: string, keepRecent: number): TaskRecord[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM tasks
+         WHERE created_at < ?
+           AND id NOT IN (SELECT id FROM tasks ORDER BY created_at DESC LIMIT ?)
+         ORDER BY created_at ASC`,
+      )
+      .all(cutoffIso, keepRecent) as TaskRow[];
+    return rows.map((row) => this.mapRow(row));
+  }
+
+  public close(): void {
+    this.db.close();
+  }
+
+  private mapRow(row: TaskRow): TaskRecord {
+    return {
+      id: row.id,
+      taskType: row.task_type as TaskType,
+      title: row.title,
+      description: row.description,
+      repositoryRoot: row.repository_root,
+      status: row.status as TaskStatus,
+      selectedModel: row.selected_model,
+      thinkingLevel: row.thinking_level as ThinkingLevel | null,
+      presetName: row.preset_name,
+      systemProfileId: row.system_profile_id,
+      promptPath: row.prompt_path,
+      contextManifestPath: row.context_manifest_path,
+      contextSummaryPath: row.context_summary_path,
+      resultPath: row.result_path,
+      patchPath: row.patch_path,
+      submissionHash: row.submission_hash,
+      error: row.error_json ? (JSON.parse(row.error_json) as TaskError) : null,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      submittedAt: row.submitted_at,
+      completedAt: row.completed_at,
+    };
+  }
+}

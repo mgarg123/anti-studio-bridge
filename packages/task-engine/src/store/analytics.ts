@@ -1,0 +1,113 @@
+import type { TaskStore } from './sqlite.js';
+
+export interface ModelUsageStat {
+  model: string;
+  count: number;
+  avgDurationMs: number;
+}
+
+export interface AnalyticsReport {
+  windowDays: number | null;
+  totalTasks: number;
+  byStatus: Record<string, number>;
+  byTaskType: Record<string, number>;
+  byModel: ModelUsageStat[];
+  errorsByCode: Record<string, number>;
+  quotaOptimization: {
+    tokenCountNote: 'estimated';
+    totalEstimatedPromptTokensOffloaded: number;
+    totalFilesBundledLocally: number;
+    totalFilesAstSliced: number;
+    totalFullResponseTokensEstimated: number;
+    totalCompactReturnedTokensEstimated: number;
+    estimatedResponseTokensSavedByCompactMode: number;
+  };
+  generatedAt: string;
+}
+
+export function buildAnalyticsReport(
+  taskStore: TaskStore,
+  windowDays?: number,
+): AnalyticsReport {
+  const sinceIso =
+    windowDays !== undefined
+      ? new Date(Date.now() - windowDays * 24 * 60 * 60 * 1000).toISOString()
+      : undefined;
+
+  const rows = taskStore.listTelemetry(sinceIso);
+  const byStatus: Record<string, number> = {};
+  const byTaskType: Record<string, number> = {};
+  const errorsByCode: Record<string, number> = {};
+  const modelAgg = new Map<string, { count: number; totalDuration: number; durationSamples: number }>();
+
+  let totalEstimatedPromptTokensOffloaded = 0;
+  let totalFilesBundledLocally = 0;
+  let totalFilesAstSliced = 0;
+  let totalFullChars = 0;
+  let totalCompactChars = 0;
+
+  for (const row of rows) {
+    byStatus[row.status] = (byStatus[row.status] ?? 0) + 1;
+    byTaskType[row.taskType] = (byTaskType[row.taskType] ?? 0) + 1;
+
+    if (row.errorCode) {
+      errorsByCode[row.errorCode] = (errorsByCode[row.errorCode] ?? 0) + 1;
+    }
+
+    if (row.modelUsed) {
+      const curr = modelAgg.get(row.modelUsed) ?? {
+        count: 0,
+        totalDuration: 0,
+        durationSamples: 0,
+      };
+      curr.count += 1;
+      if (row.durationMs > 0) {
+        curr.totalDuration += row.durationMs;
+        curr.durationSamples += 1;
+      }
+      modelAgg.set(row.modelUsed, curr);
+    }
+
+    if (row.status === 'COMPLETED') {
+      totalEstimatedPromptTokensOffloaded += row.estimatedPromptTokens;
+    }
+    totalFilesBundledLocally += row.filesBundled;
+    totalFilesAstSliced += row.filesSliced;
+    totalFullChars += row.fullResponseChars;
+    totalCompactChars += row.compactResponseChars;
+  }
+
+  const byModel: ModelUsageStat[] = Array.from(modelAgg.entries())
+    .map(([model, stat]) => ({
+      model,
+      count: stat.count,
+      avgDurationMs:
+        stat.durationSamples > 0 ? Math.round(stat.totalDuration / stat.durationSamples) : 0,
+    }))
+    .sort((a, b) => b.count - a.count);
+
+  const totalFullResponseTokensEstimated = Math.ceil(totalFullChars / 4);
+  const totalCompactReturnedTokensEstimated = Math.ceil(totalCompactChars / 4);
+
+  return {
+    windowDays: windowDays ?? null,
+    totalTasks: rows.length,
+    byStatus,
+    byTaskType,
+    byModel,
+    errorsByCode,
+    quotaOptimization: {
+      tokenCountNote: 'estimated',
+      totalEstimatedPromptTokensOffloaded,
+      totalFilesBundledLocally,
+      totalFilesAstSliced,
+      totalFullResponseTokensEstimated,
+      totalCompactReturnedTokensEstimated,
+      estimatedResponseTokensSavedByCompactMode: Math.max(
+        0,
+        totalFullResponseTokensEstimated - totalCompactReturnedTokensEstimated,
+      ),
+    },
+    generatedAt: new Date().toISOString(),
+  };
+}

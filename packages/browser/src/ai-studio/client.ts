@@ -1,0 +1,406 @@
+import type { Page } from 'playwright';
+import {
+  type AdvancedRunSettings,
+  type AppliedBrowserSettings,
+  type BrowserHealthStatus,
+  type DiscoveredModel,
+  type DiscoveredRunSettings,
+  type GenerationResult,
+  NeonBridgeError,
+  type ThinkingLevel,
+  type ToolToggles,
+  createLogger,
+} from '@neon-bridge/shared';
+import { ResponseExtractor } from '../extraction/response-extractor.js';
+import { AiStudioNavigator } from '../navigation/navigator.js';
+import { BrowserSessionManager, type BrowserSessionOptions } from '../session/profile-manager.js';
+import { AiStudioSettingsManager } from '../settings/settings-manager.js';
+import { PromptSubmitter } from '../submission/prompt-submitter.js';
+import { AiStudioModelManager } from './model-manager.js';
+import { AI_STUDIO_SELECTORS, findFirstVisibleLocator } from './selectors.js';
+
+export interface SelectorHealthReport {
+  overallOk: boolean;
+  url: string;
+  authState: BrowserHealthStatus['authState'];
+  landmarks: Record<string, boolean>;
+  checkedAt: string;
+}
+
+const logger = createLogger('browser:client');
+
+export interface ExecutePromptRequest {
+  taskId: string;
+  promptText: string;
+  requestedModel: string | null;
+  thinkingLevel: ThinkingLevel | null;
+  systemInstructions: string | null;
+  tools?: ToolToggles;
+  advanced?: AdvancedRunSettings;
+  timeoutMs?: number;
+  newChat?: boolean;
+  signal?: AbortSignal;
+}
+
+export class AiStudioClient {
+  private readonly session: BrowserSessionManager;
+  private readonly navigator: AiStudioNavigator;
+  private readonly modelManager: AiStudioModelManager;
+  private readonly settingsManager: AiStudioSettingsManager;
+  private readonly submitter: PromptSubmitter;
+  private readonly extractor: ResponseExtractor;
+  private browserLock: Promise<void> = Promise.resolve();
+  private activeOperation: string | null = null;
+  private lastKnownHealth: Pick<
+    BrowserHealthStatus,
+    'currentUrl' | 'authState' | 'pageState' | 'selectedModel' | 'availableThinkingLevels'
+  > | null = null;
+
+  constructor(
+    sessionOptions: BrowserSessionOptions,
+    aiStudioUrl?: string,
+  ) {
+    this.session = new BrowserSessionManager(sessionOptions);
+    this.navigator = new AiStudioNavigator(aiStudioUrl);
+    this.modelManager = new AiStudioModelManager();
+    this.settingsManager = new AiStudioSettingsManager();
+    this.submitter = new PromptSubmitter();
+    this.extractor = new ResponseExtractor();
+  }
+
+  public isBusy(): boolean {
+    return this.activeOperation !== null;
+  }
+
+  /**
+   * Serializes all browser tab operations so concurrent MCP calls cannot collide on the active page.
+   * Supports aborting cleanly while queued so cancelled tasks fail fast without blocking behind prior work.
+   */
+  private async withBrowserLock<T>(
+    operationName: string,
+    fn: () => Promise<T>,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    if (signal?.aborted) {
+      throw new NeonBridgeError('TASK_CANCELLED', 'Task was cancelled before acquiring browser lock.');
+    }
+
+    let release!: () => void;
+    const prev = this.browserLock;
+    this.browserLock = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    let acquired = false;
+    try {
+      if (signal) {
+        await new Promise<void>((resolve, reject) => {
+          const onAbort = () => {
+            reject(
+              new NeonBridgeError('TASK_CANCELLED', 'Task was cancelled while waiting for browser lock.'),
+            );
+          };
+          signal.addEventListener('abort', onAbort, { once: true });
+          prev.then(
+            () => {
+              signal.removeEventListener('abort', onAbort);
+              resolve();
+            },
+            () => {
+              signal.removeEventListener('abort', onAbort);
+              resolve();
+            },
+          );
+        });
+      } else {
+        await prev;
+      }
+
+      if (signal?.aborted) {
+        throw new NeonBridgeError('TASK_CANCELLED', 'Task was cancelled before starting operation.');
+      }
+
+      acquired = true;
+      this.activeOperation = operationName;
+      logger.debug({ operationName }, 'Acquired browser execution lock');
+      return await fn();
+    } finally {
+      if (acquired) {
+        this.activeOperation = null;
+        release();
+        logger.debug({ operationName }, 'Released browser execution lock');
+      } else {
+        // Unblock subsequent waiters once the prior lock holder settles
+        prev.then(release, release);
+      }
+    }
+  }
+
+  public async launchForAuth(): Promise<BrowserHealthStatus> {
+    return this.withBrowserLock('launchForAuth', async () => {
+      const page = await this.session.getPage();
+      try {
+        await this.navigator.ensurePlayground(page, false);
+      } catch {
+        // Expected if user is not yet signed in; browser remains open for manual login
+      }
+      return this.inspectHealthUnsafe();
+    });
+  }
+
+  public async getHealthStatus(): Promise<BrowserHealthStatus> {
+    if (!this.session.isLaunched()) {
+      return {
+        browserLaunched: false,
+        chromeExecutablePath: this.session.getChromeExecutablePath(),
+        profileDir: this.session.getProfileDir(),
+        currentUrl: null,
+        authState: 'unknown',
+        pageState: 'not_launched',
+        selectedModel: null,
+        availableThinkingLevels: [],
+      };
+    }
+
+    if (this.activeOperation !== null) {
+      const isGenerating = this.activeOperation.startsWith('executePrompt:');
+      return {
+        browserLaunched: true,
+        chromeExecutablePath: this.session.getChromeExecutablePath(),
+        profileDir: this.session.getProfileDir(),
+        currentUrl: this.lastKnownHealth?.currentUrl ?? null,
+        authState: this.lastKnownHealth?.authState ?? 'unknown',
+        pageState: isGenerating
+          ? 'generating'
+          : (this.lastKnownHealth?.pageState ?? 'navigating'),
+        selectedModel: this.lastKnownHealth?.selectedModel ?? null,
+        availableThinkingLevels: this.lastKnownHealth?.availableThinkingLevels ?? [],
+        diagnosticMessage: `Browser is currently busy executing "${this.activeOperation}".`,
+      };
+    }
+
+    return this.withBrowserLock('getHealthStatus', () => this.inspectHealthUnsafe());
+  }
+
+  private async inspectHealthUnsafe(): Promise<BrowserHealthStatus> {
+    const profileDir = this.session.getProfileDir();
+    const chromeExecutablePath = this.session.getChromeExecutablePath();
+
+    if (!this.session.isLaunched()) {
+      return {
+        browserLaunched: false,
+        chromeExecutablePath,
+        profileDir,
+        currentUrl: null,
+        authState: 'unknown',
+        pageState: 'not_launched',
+        selectedModel: null,
+        availableThinkingLevels: [],
+      };
+    }
+
+    const page = await this.session.getPage();
+    const nav = await this.navigator.inspectState(page);
+    const selectedModel =
+      nav.authState === 'authenticated'
+        ? await this.modelManager.getSelectedModel(page).catch(() => null)
+        : null;
+    const availableThinkingLevels =
+      nav.authState === 'authenticated'
+        ? await this.settingsManager.discoverThinkingLevels(page).catch(() => [])
+        : [];
+
+    const health: BrowserHealthStatus = {
+      browserLaunched: true,
+      chromeExecutablePath,
+      profileDir,
+      currentUrl: nav.url,
+      authState: nav.authState,
+      pageState: nav.pageState,
+      selectedModel,
+      availableThinkingLevels,
+      ...(nav.diagnosticMessage ? { diagnosticMessage: nav.diagnosticMessage } : {}),
+    };
+    this.lastKnownHealth = {
+      currentUrl: health.currentUrl,
+      authState: health.authState,
+      pageState: health.pageState,
+      selectedModel: health.selectedModel,
+      availableThinkingLevels: health.availableThinkingLevels,
+    };
+    return health;
+  }
+
+  public async listModels(): Promise<DiscoveredModel[]> {
+    return this.withBrowserLock('listModels', async () => {
+      const page = await this.ensurePlaygroundWithRecovery(false);
+      return this.modelManager.discoverModels(page);
+    });
+  }
+
+  /**
+   * Non-destructive UI probe checking whether key AI Studio landmarks are visible.
+   */
+  public async verifySelectors(): Promise<SelectorHealthReport> {
+    return this.withBrowserLock('verifySelectors', async () => {
+      const page = await this.ensurePlaygroundWithRecovery(false);
+      const nav = await this.navigator.inspectState(page);
+      const landmarks: Record<string, boolean> = {
+        promptInput: (await findFirstVisibleLocator(page, AI_STUDIO_SELECTORS.promptInputCandidates, 600)) !== null,
+        runButton: (await findFirstVisibleLocator(page, AI_STUDIO_SELECTORS.runButtonCandidates, 600)) !== null,
+        modelSelector: (await findFirstVisibleLocator(page, AI_STUDIO_SELECTORS.modelSelectorCandidates, 600)) !== null,
+        thinkingControl: (await findFirstVisibleLocator(page, AI_STUDIO_SELECTORS.thinkingControlCandidates, 600)) !== null,
+        systemInstructionsButton: (await findFirstVisibleLocator(page, AI_STUDIO_SELECTORS.systemInstructionsButtonCandidates, 600)) !== null,
+        toolsExpand: (await findFirstVisibleLocator(page, AI_STUDIO_SELECTORS.toolsExpandCandidates, 600)) !== null,
+        advancedExpand: (await findFirstVisibleLocator(page, AI_STUDIO_SELECTORS.advancedExpandCandidates, 600)) !== null,
+      };
+      const criticalOk = landmarks['promptInput']! && landmarks['runButton']! && landmarks['modelSelector']!;
+      return {
+        overallOk: nav.authState === 'authenticated' && criticalOk,
+        url: nav.url,
+        authState: nav.authState,
+        landmarks,
+        checkedAt: new Date().toISOString(),
+      };
+    });
+  }
+
+  public async discoverRunSettings(requestedModel?: string): Promise<DiscoveredRunSettings> {
+    return this.withBrowserLock('discoverRunSettings', async () => {
+      const page = await this.ensurePlaygroundWithRecovery(false);
+      let selectedModel = await this.modelManager.getSelectedModel(page);
+      if (requestedModel) {
+        selectedModel = await this.modelManager.selectModel(page, requestedModel);
+      }
+      return this.settingsManager.discoverRunSettings(page, selectedModel);
+    });
+  }
+
+  public async applySettingsLive(request: {
+    requestedModel: string | null;
+    thinkingLevel: ThinkingLevel | null;
+    systemInstructions: string | null;
+    tools?: ToolToggles;
+    advanced?: AdvancedRunSettings;
+  }): Promise<AppliedBrowserSettings> {
+    return this.withBrowserLock('applySettingsLive', async () => {
+      const page = await this.ensurePlaygroundWithRecovery(false);
+      let selectedModel = await this.modelManager.getSelectedModel(page);
+      if (request.requestedModel) {
+        selectedModel = await this.modelManager.selectModel(page, request.requestedModel);
+      }
+      return this.settingsManager.applySettings(page, {
+        selectedModel,
+        thinkingLevel: request.thinkingLevel,
+        systemInstructions: request.systemInstructions,
+        tools: request.tools,
+        advanced: request.advanced,
+      });
+    });
+  }
+
+  public async executePrompt(
+    request: ExecutePromptRequest,
+    onGenerationStarted?: (selectedModel: string | null) => void,
+  ): Promise<GenerationResult> {
+    if (request.signal?.aborted) {
+      throw new NeonBridgeError('TASK_CANCELLED', 'Task was cancelled before starting.');
+    }
+
+    return this.withBrowserLock(
+      `executePrompt:${request.taskId}`,
+      async () => {
+        const startedAt = Date.now();
+        const page = await this.ensurePlaygroundWithRecovery(request.newChat ?? true);
+        return this.executeOnPage(page, request, startedAt, onGenerationStarted);
+      },
+      request.signal,
+    );
+  }
+
+  /**
+   * Executes prompt lifecycle directly on a provided Playwright Page (enables deterministic fixture testing).
+   */
+  public async executeOnPage(
+    page: Page,
+    request: ExecutePromptRequest,
+    startedAt = Date.now(),
+    onGenerationStarted?: (selectedModel: string | null) => void,
+  ): Promise<GenerationResult> {
+    if (request.signal?.aborted) {
+      throw new NeonBridgeError('TASK_CANCELLED', 'Task was cancelled before execution.');
+    }
+
+    let selectedModel: string | null = await this.modelManager.getSelectedModel(page);
+
+    if (request.requestedModel) {
+      selectedModel = await this.modelManager.selectModel(page, request.requestedModel);
+    }
+
+    const appliedSettings = await this.settingsManager.applySettings(page, {
+      thinkingLevel: request.thinkingLevel,
+      systemInstructions: request.systemInstructions,
+      selectedModel,
+      tools: request.tools,
+      advanced: request.advanced,
+    });
+
+    const submission = await this.submitter.submitPrompt(page, request.promptText, request.signal);
+    onGenerationStarted?.(selectedModel);
+
+    const extracted = await this.extractor.waitForCompletionAndExtract(
+      page,
+      submission.previousTurnCount,
+      request.timeoutMs ?? 300_000,
+      request.signal,
+    );
+
+    const durationMs = Date.now() - startedAt;
+    logger.info(
+      { taskId: request.taskId, selectedModel, durationMs },
+      'Completed AI Studio execution round trip',
+    );
+
+    return {
+      taskId: request.taskId,
+      modelUsed: selectedModel,
+      thinkingLevel: appliedSettings.thinkingLevel,
+      responseText: extracted.responseText,
+      thinkingText: extracted.thinkingText,
+      durationMs,
+      appliedSettings,
+      extractedAt: new Date().toISOString(),
+    };
+  }
+
+  /**
+   * Attempts pre-submission recovery once if the persistent browser context crashed or closed.
+   */
+  private async ensurePlaygroundWithRecovery(forceNewChat: boolean): Promise<Page> {
+    try {
+      const page = await this.session.getPage();
+      await this.navigator.ensurePlayground(page, forceNewChat);
+      return page;
+    } catch (err) {
+      if (isRecoverableBrowserCrash(err)) {
+        logger.warn({ err }, 'Browser context closed unexpectedly; attempting single recovery launch');
+        await this.session.close().catch(() => undefined);
+        const page = await this.session.getPage();
+        await this.navigator.ensurePlayground(page, forceNewChat);
+        return page;
+      }
+      throw err;
+    }
+  }
+
+  public async close(): Promise<void> {
+    await this.session.close();
+  }
+}
+
+function isRecoverableBrowserCrash(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /Target page, context or browser has been closed|Browser has been closed|Target closed/i.test(
+    msg,
+  );
+}

@@ -1,0 +1,90 @@
+import { McpServer } from '@modelcontextprotocol/server';
+import {
+  createLogger,
+  resolveNeonPaths,
+} from '@neon-bridge/shared';
+import { AiStudioClient } from '@neon-bridge/browser';
+import {
+  SettingsStore,
+  TaskArtifactStore,
+  TaskExecutionQueue,
+  TaskManager,
+  TaskStore,
+} from '@neon-bridge/task-engine';
+import { type NeonRuntimeContext, registerNeonTools } from './tools/register-tools.js';
+import { registerNeonResources } from './resources/register-resources.js';
+import { registerNeonPrompts } from './prompts/register-prompts.js';
+
+const logger = createLogger('mcp-server');
+
+export function createNeonRuntime(rootDir?: string): NeonRuntimeContext {
+  const paths = resolveNeonPaths(rootDir);
+  const taskStore = new TaskStore(paths.databasePath);
+  const artifactStore = new TaskArtifactStore(paths);
+  const settingsStore = new SettingsStore(paths, taskStore);
+  const taskManager = new TaskManager(taskStore, artifactStore, settingsStore, paths.configDir);
+  const taskQueue = new TaskExecutionQueue();
+  const defaults = settingsStore.getDefaults();
+
+  const browserClient = new AiStudioClient(
+    {
+      profileDir: paths.browserProfileDir,
+      chromeExecutablePath: defaults.chromeExecutablePath,
+      headless: defaults.headless,
+      navigationTimeoutMs: defaults.navigationTimeoutMs,
+      actionTimeoutMs: defaults.actionTimeoutMs,
+    },
+    defaults.aiStudioUrl,
+  );
+
+  return {
+    paths,
+    taskStore,
+    artifactStore,
+    settingsStore,
+    taskManager,
+    taskQueue,
+    browserClient,
+  };
+}
+
+export function createNeonMcpServer(runtime: NeonRuntimeContext): McpServer {
+  const server = new McpServer(
+    {
+      name: 'neon-bridge',
+      version: '0.1.0',
+    },
+    {
+      capabilities: {
+        tools: {},
+        resources: {},
+        prompts: {},
+      },
+    },
+  );
+
+  registerNeonTools(server, runtime);
+  registerNeonResources(server, runtime);
+  registerNeonPrompts(server);
+  logger.info({ rootDir: runtime.paths.rootDir }, 'Initialized Neon Bridge MCP server');
+  return server;
+}
+
+export async function shutdownRuntime(runtime: NeonRuntimeContext): Promise<void> {
+  const affectedTaskIds = runtime.taskQueue.cancelAll('MCP server shutting down');
+  for (const taskId of affectedTaskIds) {
+    try {
+      const task = runtime.taskStore.getTask(taskId);
+      if (task && (task.status === 'READY' || task.status === 'SUBMITTING' || task.status === 'GENERATING')) {
+        runtime.taskManager.cancelTask(taskId, 'MCP server shut down cleanly');
+      }
+    } catch (err) {
+      logger.warn({ err, taskId }, 'Failed to mark queued/active task cancelled during shutdown');
+    }
+  }
+
+  await runtime.browserClient.close().catch((err) => {
+    logger.warn({ err }, 'Error closing browser client during shutdown');
+  });
+  runtime.taskStore.close();
+}

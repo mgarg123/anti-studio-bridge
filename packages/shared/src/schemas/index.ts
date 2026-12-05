@@ -1,0 +1,264 @@
+import { z } from 'zod';
+import { TASK_STATUSES, TASK_TYPES, THINKING_LEVELS } from '../constants/index.js';
+
+export const TaskTypeSchema = z.enum(TASK_TYPES);
+export const TaskStatusSchema = z.enum(TASK_STATUSES);
+export const ThinkingLevelSchema = z.enum(THINKING_LEVELS);
+
+export const ToolTogglesSchema = z.object({
+  structuredOutputs: z.boolean().optional(),
+  codeExecution: z.boolean().optional(),
+  functionCalling: z.boolean().optional(),
+  googleSearchGrounding: z.boolean().optional(),
+  urlContext: z.boolean().optional(),
+});
+
+export const AdvancedRunSettingsSchema = z.object({
+  temperature: z.number().min(0).max(2).optional(),
+  maxOutputTokens: z.number().int().positive().max(1_000_000).optional(),
+  stopSequences: z.array(z.string().max(256)).max(10).optional(),
+  mediaResolution: z.string().max(64).optional(),
+  safetySettings: z.record(z.string(), z.string()).optional(),
+});
+
+export const RunSettingsSchema = z.object({
+  selectedModel: z.string().min(1).max(200).nullable(),
+  thinkingLevel: ThinkingLevelSchema.nullable(),
+  systemProfileId: z.string().min(1).max(100).nullable(),
+  customSystemInstructions: z.string().max(32_000).nullable(),
+  presetName: z.string().min(1).max(100).nullable(),
+  tools: ToolTogglesSchema.default({}),
+  advanced: AdvancedRunSettingsSchema.default({}),
+});
+
+export const SetSettingsInputSchema = z.object({
+  selectedModel: z.string().min(1).max(200).nullable().optional(),
+  thinkingLevel: ThinkingLevelSchema.nullable().optional(),
+  systemProfileId: z.string().min(1).max(100).nullable().optional(),
+  customSystemInstructions: z.string().max(32_000).nullable().optional(),
+  presetName: z.string().min(1).max(100).nullable().optional(),
+  tools: ToolTogglesSchema.optional(),
+  advanced: AdvancedRunSettingsSchema.optional(),
+  applyImmediately: z.boolean().optional(),
+});
+
+export const PrepareTaskInputSchema = z.object({
+  task_description: z.string().min(1).max(100_000),
+  task_type: TaskTypeSchema.default('general_question'),
+  repository_root: z.string().min(1).optional(),
+  included_files: z.array(z.string().min(1)).optional(),
+  excluded_files: z.array(z.string().min(1)).optional(),
+  context_budget: z.number().int().positive().max(1_000_000).optional(),
+  previous_task_id: z
+    .string()
+    .min(1)
+    .max(128)
+    .optional()
+    .describe('Optional prior task ID to skip re-sending unchanged files in follow-up tasks.'),
+  slice_large_files: z
+    .boolean()
+    .default(true)
+    .describe('Use AST symbol slicing on large TypeScript/JS files (>220 lines) to reduce token usage.'),
+  auto_route: z
+    .boolean()
+    .default(false)
+    .describe('Automatically apply deterministic preset/profile/budget routing for this task.'),
+  title: z.string().min(1).max(200).optional(),
+});
+
+export const SubmitTaskInputSchema = z.object({
+  task_id: z.string().min(1).max(128),
+  wait_for_completion: z.boolean().default(true),
+  timeout_ms: z.number().int().min(5000).max(900_000).optional(),
+  force_resubmit: z.boolean().default(false),
+  priority: z.enum(['high', 'normal', 'low']).default('normal'),
+  continue_session: z
+    .boolean()
+    .default(false)
+    .describe('If true, reuse the active AI Studio chat thread instead of opening a new chat.'),
+});
+
+export const TaskIdInputSchema = z.object({
+  task_id: z.string().min(1).max(128),
+});
+
+export const GetResultInputSchema = z.object({
+  task_id: z.string().min(1).max(128),
+  mode: z.enum(['compact', 'full']).default('compact'),
+});
+
+export const ListTasksInputSchema = z.object({
+  status: TaskStatusSchema.optional(),
+  limit: z.number().int().min(1).max(100).default(20),
+});
+
+export const DefaultsConfigSchema = z.object({
+  aiStudioUrl: z.string().url(),
+  chromeExecutablePath: z.string().min(1),
+  headless: z.boolean(),
+  navigationTimeoutMs: z.number().int().positive(),
+  actionTimeoutMs: z.number().int().positive(),
+  generationTimeoutMs: z.number().int().positive(),
+  defaultContextBudgetTokens: z.number().int().positive(),
+  selectedModel: z.string().nullable(),
+  selectedPreset: z.string().nullable(),
+  selectedSystemProfileId: z.string().nullable(),
+  thinkingLevel: ThinkingLevelSchema.nullable(),
+});
+
+export const SystemInstructionProfileSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  description: z.string(),
+  instructions: z.string(),
+  builtIn: z.boolean(),
+});
+
+export const ConfigurationPresetSchema = z.object({
+  name: z.string().min(1),
+  description: z.string(),
+  preferredModel: z.string().min(1).max(200).nullable().optional(),
+  thinkingLevel: ThinkingLevelSchema.nullable(),
+  systemProfileId: z.string().min(1).max(100).nullable().optional(),
+  tools: ToolTogglesSchema,
+  advanced: AdvancedRunSettingsSchema.optional(),
+  builtIn: z.boolean(),
+});
+
+export const ProfilesConfigSchema = z.object({
+  systemInstructionProfiles: z.array(SystemInstructionProfileSchema),
+  presets: z.array(ConfigurationPresetSchema),
+});
+
+export const ManageProfilesInputSchema = z.discriminatedUnion('action', [
+  z.object({
+    action: z.literal('list'),
+  }),
+  z.object({
+    action: z.literal('create'),
+    id: z
+      .string()
+      .min(1)
+      .max(100)
+      .regex(/^[a-z0-9-]+$/, 'Profile ID must be lowercase alphanumeric with hyphens'),
+    name: z.string().min(1).max(120),
+    description: z.string().max(500).default(''),
+    instructions: z.string().min(1).max(32_000),
+  }),
+  z.object({
+    action: z.literal('update'),
+    id: z.string().min(1).max(100),
+    name: z.string().min(1).max(120).optional(),
+    description: z.string().max(500).optional(),
+    instructions: z.string().min(1).max(32_000).optional(),
+  }),
+  z.object({
+    action: z.literal('delete'),
+    id: z.string().min(1).max(100),
+  }),
+]);
+
+export const ManagePresetsInputSchema = z.discriminatedUnion('action', [
+  z.object({
+    action: z.literal('list'),
+  }),
+  z.object({
+    action: z.literal('save'),
+    name: z.string().min(1).max(100),
+    description: z.string().max(500).default(''),
+    preferredModel: z.string().min(1).max(200).nullable().optional(),
+    thinkingLevel: ThinkingLevelSchema.nullable().default(null),
+    systemProfileId: z.string().min(1).max(100).nullable().optional(),
+    tools: ToolTogglesSchema.default({}),
+    advanced: AdvancedRunSettingsSchema.default({}),
+  }),
+  z.object({
+    action: z.literal('apply'),
+    name: z.string().min(1).max(100),
+  }),
+  z.object({
+    action: z.literal('delete'),
+    name: z.string().min(1).max(100),
+  }),
+]);
+
+export const DiscoverSettingsInputSchema = z.object({
+  model: z
+    .string()
+    .min(1)
+    .max(200)
+    .optional()
+    .describe('Optional model to select before discovering its Run Settings capabilities.'),
+});
+
+export const PreviewPatchInputSchema = z.object({
+  task_id: z.string().min(1).max(128),
+  repository_root: z.string().min(1).optional(),
+  patch_text: z.string().min(1).optional(),
+  allow_dirty: z.boolean().default(false),
+  include_diff: z
+    .boolean()
+    .default(false)
+    .describe('If true, include full raw unified diff text in the tool response.'),
+});
+
+export const ApplyPatchInputSchema = z.object({
+  task_id: z.string().min(1).max(128),
+  approved: z
+    .boolean()
+    .describe('Explicit user authorization is required (must be true to modify files).'),
+  repository_root: z.string().min(1).optional(),
+  patch_text: z.string().min(1).optional(),
+  allow_dirty: z.boolean().default(false),
+});
+
+export const RollbackPatchInputSchema = z.object({
+  task_id: z.string().min(1).max(128),
+  repository_root: z.string().min(1).optional(),
+});
+
+export const RouteTaskInputSchema = z.object({
+  task_description: z.string().min(1).max(100_000),
+  task_type: TaskTypeSchema.default('general_question'),
+  apply_settings: z.boolean().default(false),
+});
+
+export const PlanTaskInputSchema = z.object({
+  task_description: z.string().min(1).max(100_000),
+  task_type: TaskTypeSchema.default('architecture_review'),
+  repository_root: z.string().min(1),
+  context_budget: z.number().int().positive().max(1_000_000).optional(),
+  included_files: z.array(z.string().min(1)).optional(),
+  excluded_files: z.array(z.string().min(1)).optional(),
+});
+
+export const VerifyPatchInputSchema = z.object({
+  repository_root: z.string().min(1),
+  npm_script: z
+    .string()
+    .regex(/^[a-zA-Z0-9:_-]+$/)
+    .optional(),
+  timeout_ms: z.number().int().min(5000).max(600_000).optional(),
+});
+
+export const AnalyticsInputSchema = z.object({
+  window_days: z.number().int().min(1).max(3650).optional(),
+});
+
+export const PruneTasksInputSchema = z.object({
+  delete_task_id: z
+    .string()
+    .min(1)
+    .max(128)
+    .optional()
+    .describe('Delete a single specific task and all its artifacts.'),
+  older_than_days: z
+    .number()
+    .int()
+    .min(0)
+    .max(3650)
+    .default(14)
+    .describe('When delete_task_id is omitted, prune tasks older than this many days.'),
+  keep_recent: z.number().int().min(0).max(500).default(20),
+  dry_run: z.boolean().default(true),
+});
