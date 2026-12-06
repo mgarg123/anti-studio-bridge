@@ -1,6 +1,6 @@
 {
   "aiStudioUrl": "https://aistudio.google.com/prompts/new_chat",
-  "chromeExecutablePath": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "chromeExecutablePath": null,
   "headless": false,
   "browserIdleTimeoutMs": 120000,
   "navigationTimeoutMs": 45000,

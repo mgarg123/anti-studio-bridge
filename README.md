@@ -39,7 +39,7 @@ Antigravity IDE
    ├── Context Engine (@anti-studio-bridge/context-engine)
    │     └── .gitignore + secret filter, AST graph & slicing, token budget bundler
    ├── Task Engine (@anti-studio-bridge/task-engine)
-   │     └── SQLite (better-sqlite3 WAL), task lifecycle, routing/planning, artifacts
+   │     └── SQLite (node:sqlite WAL), task lifecycle, routing/planning, artifacts
    ├── Patch Engine (@anti-studio-bridge/patch-engine)
    │     └── Unified diff validation, preview, backup/rollback, safe test runner
    └── Browser Automation (@anti-studio-bridge/browser)
@@ -55,7 +55,7 @@ Antigravity IDE
 | `packages/shared` (`@anti-studio-bridge/shared`) | Domain types, Zod v4 schemas, `AntiStudioBridgeError`, `resolveSafeSubpath` path safety, config path resolution, and stderr-only redacting Pino logger. |
 | `packages/context-engine` | Nested `.gitignore` & secret-aware repo scanner, `oxc-parser` AST import/caller graph, symbol slicing (>220 lines), deterministic ranker, token estimation, and line-numbered context bundler. |
 | `packages/patch-engine` | Unified diff extractor/parser, symlink-safe path-traversal & git dirty-file validator, previewer, backup/rollback applier, and safe `execFile` post-patch test verifier. |
-| `packages/task-engine` | SQLite (`better-sqlite3` WAL mode) task lifecycle store, artifact writer, settings/profiles/presets store, deterministic router & planner, analytics, and task pruning. |
+| `packages/task-engine` | SQLite (`node:sqlite` WAL mode) task lifecycle store, artifact writer, settings/profiles/presets store, deterministic router & planner, analytics, and task pruning. |
 | `packages/browser` (`@anti-studio-bridge/browser`) | Persistent Chrome session manager, AI Studio navigator, auth/challenge state detector, dynamic model & Run Settings automation, prompt submitter, streaming response extractor, and DOM diagnostics. |
 | `packages/mcp-server` (`@anti-studio-bridge/mcp-server`) | Official `@modelcontextprotocol/server` v2 stdio MCP server (`anti-studio-bridge-mcp`) exposing `anti_studio_*` tools, `anti-studio://*` resources, and delegation prompts. |
 
@@ -68,38 +68,33 @@ Antigravity IDE
 
 ## Prerequisites
 
-- **Node.js `>= 22.0.0`** (tested on `v24.12.0`).
-- **Google Chrome** installed locally (macOS default: `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`, configurable via `ANTI_STUDIO_CHROME_PATH` or `config/defaults.json`).
+- **Node.js `>= 22.13.0`** (tested on `v24.12.0`, uses built-in `node:sqlite`—no C++ build tools or native compilation required).
+- **Google Chrome** (or Chromium / Edge on Windows) installed locally—auto-detected across macOS, Windows, and Linux, or configurable via `ANTI_STUDIO_CHROME_PATH` or `config/defaults.json`.
 - **A Google account** with access to [Google AI Studio](https://aistudio.google.com/).
-- **C++ build tools** (only needed during `npm install` if `better-sqlite3` prebuilt binaries are unavailable for your OS/architecture).
 
 ## Installation & Quick Start
 
 ```bash
-# 1. Clone the repository
+# 1. Clone and install (automatically builds all workspaces)
 git clone https://github.com/mgarg123/anti-studio-bridge.git
 cd anti-studio-bridge
-
-# 2. Install dependencies and build all workspaces
 npm install
-npm run build
 
-# 3. Authenticate once in the dedicated persistent Chrome profile
-npm run cli -- auth
+# 2. One-step setup: checks prereqs, opens Chrome for Google sign-in if needed, and registers globally
+npm run setup
 
-# 4. Verify environment, SQLite, Chrome, and live AI Studio discovery
-npm run cli -- doctor
-npm run cli -- list-models
-npm run cli -- discover-settings
+# Or register with headless Chrome enabled by default:
+npm run setup -- --headless
+```
 
-# 5. Run a live end-to-end prompt round trip
-npm run cli -- e2e
+If you prefer running individual steps manually:
 
-# 6. Register globally in Antigravity (~/.gemini/config/mcp_config.json + skill)
-npm run install:global
-
-# Or register globally with headless Chrome enabled by default (after running `auth` once)
-npm run install:global:headless
+```bash
+npm run cli -- auth             # Authenticate once in the persistent Chrome profile
+npm run cli -- doctor           # Verify Node, SQLite, Chrome, and Antigravity integration
+npm run cli -- list-models      # Discover live AI Studio models
+npm run cli -- e2e              # Run a live end-to-end prompt round trip
+npm run install:global          # Register globally in ~/.gemini/config/
 ```
 
 After `npm run install:global`, refresh MCP servers in Antigravity (**Additional Options (`...`) > MCP Servers > Refresh**) or start a new session.
@@ -287,7 +282,7 @@ npx tsx tests/integration/live-aistudio.manual.ts
 - [MCP Tools Reference](docs/MCP_TOOLS.md) — Full specification of all `anti_studio_*` tools, `anti-studio://*` resources, and MCP prompts.
 - [Browser Automation Guide](docs/BROWSER_AUTOMATION.md) — Persistent Chrome profile, auth states, selector strategy, and live test instructions.
 - [Security Architecture](docs/SECURITY.md) — Threat model, secret filtering, path traversal protection, patch safety, and log redaction.
-- [Technical Decisions](docs/TECHNICAL_DECISIONS.md) — Design rationale for MCP SDK v2, `better-sqlite3`, stderr logging, real Chrome, async polling, and resilient selectors.
+- [Technical Decisions](docs/TECHNICAL_DECISIONS.md) — Design rationale for MCP SDK v2, `node:sqlite`, stderr logging, real Chrome, async polling, and resilient selectors.
 
 ## License
 

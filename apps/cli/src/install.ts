@@ -94,9 +94,10 @@ export function installAntiStudioBridge(options: GlobalInstallOptions): GlobalIn
   const serverEntryPath = path.join(paths.rootDir, 'packages', 'mcp-server', 'dist', 'index.js');
 
   if (!options.skipBuild) {
-    execFileSync('npm', ['run', 'build'], {
+    execFileSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['run', 'build'], {
       cwd: paths.rootDir,
       stdio: 'inherit',
+      shell: process.platform === 'win32',
     });
   }
 

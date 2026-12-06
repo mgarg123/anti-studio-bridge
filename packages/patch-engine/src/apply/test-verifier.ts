@@ -37,10 +37,14 @@ export async function runPostPatchVerification(
   const startedAt = Date.now();
 
   try {
+    const isWindowsPkgMgr =
+      process.platform === 'win32' &&
+      ['npm', 'npx', 'pnpm', 'yarn'].includes(resolvedCmd.cmd);
     const { stdout, stderr } = await execFileAsync(resolvedCmd.cmd, resolvedCmd.args, {
       cwd: resolvedRoot,
       timeout: options.timeoutMs ?? 120_000,
       maxBuffer: 4 * 1024 * 1024,
+      shell: isWindowsPkgMgr,
     });
     const combined = `${stdout}\n${stderr}`.trim();
     const durationMs = Date.now() - startedAt;

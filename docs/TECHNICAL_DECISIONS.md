@@ -5,17 +5,17 @@
 - **Rationale**: `@modelcontextprotocol/server` v2 is the current official modular TypeScript MCP server package, lighter than the monolithic v1 `@modelcontextprotocol/sdk`, natively ESM, and supports Zod v4 schemas directly for tool registration.
 - **Consequence**: All packages use `"type": "module"` and NodeNext/Node16 ESM imports.
 
-## TD-002: SQLite via `better-sqlite3` over `node:sqlite`
-- **Decision**: Use `better-sqlite3` (`^13.2.0`) for SQLite task persistence.
-- **Rationale**: While Node.js v24 includes `node:sqlite`, importing it emits an `ExperimentalWarning` on `stderr` and its API is still marked experimental. `better-sqlite3` is mature, synchronous, fast, supports WAL mode, and emits zero runtime warnings.
-- **Consequence**: Native addon installation is verified during `npm install`; if prebuilds are unavailable on a target OS, standard C++ build tools are needed.
+## TD-002: Zero-Native-Build SQLite via `node:sqlite`
+- **Decision**: Use Node.js built-in `node:sqlite` (`DatabaseSync`) for SQLite task persistence.
+- **Rationale**: Using `node:sqlite` (unflagged in Node.js `>=22.13.0` and `24.x`) eliminates native C++ addon compilation (`node-gyp` / Visual Studio Build Tools on Windows), making `npm install` work cleanly across Windows, macOS, and Linux with zero native build dependencies.
+- **Consequence**: Requires Node.js `>=22.13.0`. MCP stdio remains unaffected because JSON-RPC uses `stdout` while any runtime warnings go to `stderr`.
 
 ## TD-003: Logging Strictly to `stderr` via Pino
 - **Decision**: Configure Pino in `@anti-studio-bridge/shared` to write structured JSON (or pretty logs when `ANTI_STUDIO_LOG_PRETTY=1`) exclusively to `process.stderr` (fd 2), with built-in key/path redaction.
 - **Rationale**: MCP stdio servers communicate over `stdin`/`stdout`. Any stray `console.log` or logger output on `stdout` corrupts the JSON-RPC framing.
 
 ## TD-004: Playwright `launchPersistentContext` with Real Chrome
-- **Decision**: Use Playwright's `chromium.launchPersistentContext` pointed at `data/browser-profile` and configured by default to use the system Google Chrome binary (`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` on macOS, configurable via `ANTI_STUDIO_CHROME_PATH` or `config/defaults.json`), falling back to Playwright's Chromium channel only if explicitly configured.
+- **Decision**: Use Playwright's `chromium.launchPersistentContext` pointed at `data/browser-profile` and auto-detect the system Google Chrome / Chromium binary across macOS, Windows, and Linux (configurable via `ANTI_STUDIO_CHROME_PATH` or `config/defaults.json`), falling back to Playwright's Chromium channel only if explicitly configured.
 - **Rationale**: Google authentication frequently rejects bundled Chromium or ephemeral contexts and requires a real Chrome installation with persistent profile state. Using a dedicated profile inside `data/browser-profile` isolates Anti-Studio Bridge from the user's personal browser profile and cookies.
 
 ## TD-005: Async Task Submission + Polling (`anti_studio_submit_task` / `anti_studio_get_task_status` / `anti_studio_get_result`)

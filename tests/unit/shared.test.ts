@@ -2,8 +2,12 @@ import { describe, expect, it } from 'vitest';
 import path from 'node:path';
 import {
   AntiStudioBridgeError,
+  DEFAULT_CHROME_CANDIDATES_LINUX,
+  DEFAULT_CHROME_CANDIDATES_MACOS,
+  DefaultsConfigSchema,
   PrepareTaskInputSchema,
   SetSettingsInputSchema,
+  getWindowsChromeCandidates,
   redactSensitiveText,
   resolveSafeSubpath,
 } from '@anti-studio-bridge/shared';
@@ -43,5 +47,31 @@ describe('shared utilities', () => {
     expect(() =>
       SetSettingsInputSchema.parse({ thinkingLevel: 'UltraMax' }),
     ).toThrow();
+  });
+
+  it('generates cross-platform Chrome candidates and accepts null chromeExecutablePath in defaults', () => {
+    const winCandidates = getWindowsChromeCandidates({
+      PROGRAMFILES: 'C:\\Program Files',
+      LOCALAPPDATA: 'C:\\Users\\Test\\AppData\\Local',
+    });
+    expect(winCandidates).toContain('C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe');
+    expect(winCandidates).toContain('C:\\Users\\Test\\AppData\\Local\\Google\\Chrome\\Application\\chrome.exe');
+    expect(DEFAULT_CHROME_CANDIDATES_MACOS.length).toBeGreaterThan(0);
+    expect(DEFAULT_CHROME_CANDIDATES_LINUX.length).toBeGreaterThan(0);
+
+    const parsedDefaults = DefaultsConfigSchema.parse({
+      aiStudioUrl: 'https://aistudio.google.com/prompts/new_chat',
+      chromeExecutablePath: null,
+      headless: false,
+      navigationTimeoutMs: 45_000,
+      actionTimeoutMs: 15_000,
+      generationTimeoutMs: 300_000,
+      defaultContextBudgetTokens: 64_000,
+      selectedModel: null,
+      selectedPreset: null,
+      selectedSystemProfileId: null,
+      thinkingLevel: 'Medium',
+    });
+    expect(parsedDefaults.chromeExecutablePath).toBeNull();
   });
 });

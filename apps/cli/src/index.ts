@@ -65,6 +65,68 @@ async function main(): Promise<void> {
         break;
       }
 
+      case 'setup': {
+        const preflight = runDoctor(paths, taskStore, settingsStore);
+        const coreOk = preflight.checks
+          .filter((c) =>
+            ['node_version', 'mcp_server_built', 'chrome_executable', 'sqlite_persistence'].includes(c.name),
+          )
+          .every((c) => c.ok);
+        if (!coreOk) {
+          console.error('Preflight check failed. Fix the issues below and re-run `npm run setup`:');
+          console.error(JSON.stringify(preflight, null, 2));
+          process.exitCode = 1;
+          break;
+        }
+
+        if (!args.includes('--skip-auth')) {
+          console.log(`Checking Google AI Studio authentication (profile: ${paths.browserProfileDir})...`);
+          const authStatus = await client.launchForAuth({ forceHeaded: true });
+          if (authStatus.authState === 'authenticated') {
+            console.log(
+              `Authenticated to Google AI Studio (model: ${authStatus.selectedModel ?? 'ready'}).`,
+            );
+          } else {
+            console.log(
+              `\nCurrent auth state: ${authStatus.authState}. Please complete Google sign-in in the open Chrome window.`,
+            );
+            const rl = readline.createInterface({ input, output });
+            await rl.question('Press ENTER once you see the AI Studio playground ready... ');
+            rl.close();
+          }
+          await client.close();
+        }
+
+        const headlessFlag = args.includes('--headless')
+          ? true
+          : args.includes('--headed')
+            ? false
+            : undefined;
+        const installResult = installAntiStudioBridge({
+          paths,
+          skipBuild: true,
+          ...(headlessFlag !== undefined ? { headless: headlessFlag } : {}),
+        });
+        const finalReport = runDoctor(paths, taskStore, settingsStore);
+        console.log(
+          JSON.stringify(
+            {
+              setupComplete: finalReport.overallOk,
+              installResult,
+              doctor: finalReport,
+              nextStep:
+                'Refresh MCP servers in Antigravity (Additional Options ... > MCP Servers > Refresh) or start a new session.',
+            },
+            null,
+            2,
+          ),
+        );
+        if (!finalReport.overallOk) {
+          process.exitCode = 1;
+        }
+        break;
+      }
+
       case 'auth': {
         console.log(`Opening persistent Chrome profile at: ${paths.browserProfileDir}`);
         console.log(`Navigating to: ${defaults.aiStudioUrl}`);
@@ -441,6 +503,8 @@ async function main(): Promise<void> {
         console.log(`Anti-Studio Bridge CLI
 
 Commands:
+  setup [--headless|--headed] [--skip-auth]
+                                One-step setup: verify prereqs, authenticate Chrome if needed, and register globally
   status [--browser]            Check local config, SQLite, and optionally browser auth state
   auth                          Launch persistent Chrome profile for manual Google AI Studio sign-in
   list-models                   Discover available models from the visible AI Studio interface

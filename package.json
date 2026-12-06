@@ -6,7 +6,7 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22.0.0"
+    "node": ">=22.13.0"
   },
   "workspaces": [
     "packages/*",
@@ -14,10 +14,12 @@
   ],
   "scripts": {
     "build": "tsc -b",
+    "prepare": "tsc -b",
     "typecheck": "tsc -b --noEmit || tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "clean": "rm -rf packages/*/dist apps/*/dist tsconfig.tsbuildinfo packages/*/tsconfig.tsbuildinfo apps/*/tsconfig.tsbuildinfo",
+    "clean": "node -e \"const fs=require('fs'),p=require('path');for(const d of ['packages','apps']){if(fs.existsSync(d))for(const s of fs.readdirSync(d)){fs.rmSync(p.join(d,s,'dist'),{recursive:true,force:true});fs.rmSync(p.join(d,s,'tsconfig.tsbuildinfo'),{force:true});}}fs.rmSync('tsconfig.tsbuildinfo',{force:true});\"",
+    "setup": "node apps/cli/dist/index.js setup",
     "cli": "node apps/cli/dist/index.js",
     "mcp": "node packages/mcp-server/dist/index.js",
     "install:global": "node apps/cli/dist/index.js install",
@@ -26,7 +28,6 @@
     "doctor": "node apps/cli/dist/index.js doctor"
   },
   "devDependencies": {
-    "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^24.0.0",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"

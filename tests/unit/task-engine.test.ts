@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import Database from 'better-sqlite3';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AntiStudioBridgeError, type AntiStudioPaths } from '@anti-studio-bridge/shared';
 import {
@@ -278,7 +278,7 @@ describe('task-engine', () => {
 
     // Simulate legacy pre-Phase-9 DB state where task_telemetry had no row for this task
     store1.close();
-    const rawDb = new Database(paths.databasePath);
+    const rawDb = new DatabaseSync(paths.databasePath);
     rawDb.prepare('DELETE FROM task_telemetry WHERE task_id = ?').run(prepared.task.id);
     rawDb.close();
 

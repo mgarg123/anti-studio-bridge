@@ -24,11 +24,12 @@ export function runDoctor(
 ): DoctorReport {
   const checks: DoctorCheck[] = [];
 
-  const majorNode = Number(process.versions.node.split('.')[0] ?? 0);
+  const [majorNode = 0, minorNode = 0] = process.versions.node.split('.').map(Number);
+  const nodeVersionOk = majorNode > 22 || (majorNode === 22 && minorNode >= 13);
   checks.push({
     name: 'node_version',
-    ok: majorNode >= 22,
-    detail: `Node.js ${process.version} (requires >=22)`,
+    ok: nodeVersionOk,
+    detail: `Node.js ${process.version} (requires >=22.13.0 for built-in node:sqlite)`,
   });
 
   const mcpDist = path.join(paths.rootDir, 'packages', 'mcp-server', 'dist', 'index.js');

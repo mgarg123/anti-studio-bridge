@@ -110,7 +110,7 @@ export const ListTasksInputSchema = z.object({
 
 export const DefaultsConfigSchema = z.object({
   aiStudioUrl: z.string().url(),
-  chromeExecutablePath: z.string().min(1),
+  chromeExecutablePath: z.string().min(1).nullable().optional().default(null),
   headless: z.boolean(),
   browserIdleTimeoutMs: z.number().int().min(0).optional(),
   navigationTimeoutMs: z.number().int().positive(),

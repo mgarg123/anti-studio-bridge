@@ -1,4 +1,4 @@
-import Database from 'better-sqlite3';
+import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import {
   AntiStudioBridgeError,
@@ -52,15 +52,30 @@ export interface CreateTaskInput {
 }
 
 export class TaskStore {
-  private readonly db: Database.Database;
+  private readonly db: DatabaseSync;
 
   constructor(databasePath: string) {
     ensureDirExists(path.dirname(databasePath));
-    this.db = new Database(databasePath);
-    this.db.pragma('journal_mode = WAL');
-    this.db.pragma('foreign_keys = ON');
+    this.db = new DatabaseSync(databasePath);
+    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
     this.migrate();
     this.reconcileInterruptedTasks();
+  }
+
+  private transaction<T>(fn: () => T): T {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = fn();
+      this.db.exec('COMMIT');
+      return result;
+    } catch (err) {
+      try {
+        this.db.exec('ROLLBACK');
+      } catch {
+        // Ignore rollback error if transaction is already closed
+      }
+      throw err;
+    }
   }
 
   /**
@@ -89,7 +104,7 @@ export class TaskStore {
       VALUES (?, ?, 'FAILED', ?, ?)
     `);
 
-    const tx = this.db.transaction(() => {
+    this.transaction(() => {
       for (const row of orphaned) {
         const errorJson = JSON.stringify({
           code: 'SERVER_RESTARTED',
@@ -104,7 +119,6 @@ export class TaskStore {
         );
       }
     });
-    tx();
     return orphaned.length;
   }
 
@@ -223,7 +237,7 @@ export class TaskStore {
        )`,
     );
 
-    const tx = this.db.transaction(() => {
+    this.transaction(() => {
       for (const row of missing) {
         let errorCode: string | null = null;
         if (typeof row['error_json'] === 'string' && row['error_json']) {
@@ -248,7 +262,6 @@ export class TaskStore {
         });
       }
     });
-    tx();
   }
 
   public createTask(input: CreateTaskInput, initialStatus: TaskStatus = 'CREATED'): TaskRecord {
@@ -271,15 +284,26 @@ export class TaskStore {
       VALUES (?, NULL, ?, ?, ?)
     `);
 
-    const tx = this.db.transaction(() => {
+    this.transaction(() => {
       insertTask.run({
-        ...input,
+        id: input.id,
+        taskType: input.taskType,
+        title: input.title,
+        description: input.description,
+        repositoryRoot: input.repositoryRoot ?? null,
+        selectedModel: input.selectedModel ?? null,
+        thinkingLevel: input.thinkingLevel ?? null,
+        presetName: input.presetName ?? null,
+        systemProfileId: input.systemProfileId ?? null,
+        promptPath: input.promptPath,
+        contextManifestPath: input.contextManifestPath ?? null,
+        contextSummaryPath: input.contextSummaryPath ?? null,
+        submissionHash: input.submissionHash ?? null,
         status: initialStatus,
         now,
       });
       insertEvent.run(input.id, initialStatus, 'Task created', now);
     });
-    tx();
 
     return this.getTaskOrThrow(input.id);
   }
@@ -304,10 +328,10 @@ export class TaskStore {
     const rows = options?.status
       ? (this.db
           .prepare('SELECT * FROM tasks WHERE status = ? ORDER BY created_at DESC LIMIT ?')
-          .all(options.status, limit) as TaskRow[])
+          .all(options.status, limit) as unknown as TaskRow[])
       : (this.db
           .prepare('SELECT * FROM tasks ORDER BY created_at DESC LIMIT ?')
-          .all(limit) as TaskRow[]);
+          .all(limit) as unknown as TaskRow[]);
     return rows.map((row) => this.mapRow(row));
   }
 
@@ -336,7 +360,7 @@ export class TaskStore {
   ): TaskRecord {
     const now = new Date().toISOString();
 
-    const tx = this.db.transaction(() => {
+    this.transaction(() => {
       const current = this.getTaskOrThrow(taskId);
       const allowed = VALID_TASK_TRANSITIONS[current.status];
       if (!allowed.includes(toStatus)) {
@@ -403,8 +427,6 @@ export class TaskStore {
         )
         .run(taskId, current.status, toStatus, options?.message ?? null, now);
     });
-
-    tx();
     return this.getTaskOrThrow(taskId);
   }
 
@@ -545,7 +567,7 @@ export class TaskStore {
 
   public deleteTaskRow(taskId: string): boolean {
     const info = this.db.prepare('DELETE FROM tasks WHERE id = ?').run(taskId);
-    return info.changes > 0;
+    return Number(info.changes) > 0;
   }
 
   public listTasksOlderThan(cutoffIso: string, keepRecent: number): TaskRecord[] {
@@ -556,7 +578,7 @@ export class TaskStore {
            AND id NOT IN (SELECT id FROM tasks ORDER BY created_at DESC LIMIT ?)
          ORDER BY created_at ASC`,
       )
-      .all(cutoffIso, keepRecent) as TaskRow[];
+      .all(cutoffIso, keepRecent) as unknown as TaskRow[];
     return rows.map((row) => this.mapRow(row));
   }
 

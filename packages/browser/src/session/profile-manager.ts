@@ -6,7 +6,9 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
 import {
+  DEFAULT_CHROME_CANDIDATES_LINUX,
   DEFAULT_CHROME_CANDIDATES_MACOS,
+  getWindowsChromeCandidates,
   AntiStudioBridgeError,
   createLogger,
   ensureDirExists,
@@ -17,7 +19,7 @@ const logger = createLogger('browser:profile');
 
 export interface BrowserSessionOptions {
   profileDir: string;
-  chromeExecutablePath?: string;
+  chromeExecutablePath?: string | null;
   headless?: boolean;
   background?: boolean;
   idleTimeoutMs?: number;
@@ -31,11 +33,24 @@ export interface BrowserLaunchOverrides {
   backgroundOverride?: boolean;
 }
 
-export function resolveChromeExecutable(preferredPath?: string): string | null {
+export function getPlatformChromeCandidates(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): readonly string[] {
+  if (platform === 'win32') {
+    return getWindowsChromeCandidates(env);
+  }
+  if (platform === 'darwin') {
+    return DEFAULT_CHROME_CANDIDATES_MACOS;
+  }
+  return DEFAULT_CHROME_CANDIDATES_LINUX;
+}
+
+export function resolveChromeExecutable(preferredPath?: string | null): string | null {
   const candidates = [
-    preferredPath,
     process.env['ANTI_STUDIO_CHROME_PATH'],
-    ...DEFAULT_CHROME_CANDIDATES_MACOS,
+    preferredPath,
+    ...getPlatformChromeCandidates(),
   ].filter((p): p is string => Boolean(p && p.trim().length > 0));
 
   for (const candidate of candidates) {

@@ -23,7 +23,7 @@ const DISCOVERED_SETTINGS_KEY = 'discovered_run_settings';
 
 export interface DefaultsConfig {
   aiStudioUrl: string;
-  chromeExecutablePath: string;
+  chromeExecutablePath: string | null;
   headless: boolean;
   browserIdleTimeoutMs?: number;
   navigationTimeoutMs: number;
@@ -56,7 +56,7 @@ export class SettingsStore {
     if (!fs.existsSync(filePath)) {
       return {
         aiStudioUrl: 'https://aistudio.google.com/prompts/new_chat',
-        chromeExecutablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+        chromeExecutablePath: null,
         headless: false,
         browserIdleTimeoutMs: 120_000,
         navigationTimeoutMs: 45_000,

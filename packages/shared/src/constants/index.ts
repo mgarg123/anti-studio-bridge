@@ -51,14 +51,47 @@ export const VALID_TASK_TRANSITIONS: Record<TaskStatus, readonly TaskStatus[]> =
 export const AI_STUDIO_BASE_URL = 'https://aistudio.google.com';
 export const AI_STUDIO_PLAYGROUND_URL = 'https://aistudio.google.com/prompts/new_chat';
 
-export const DEFAULT_MACOS_CHROME_PATH =
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-
 export const DEFAULT_CHROME_CANDIDATES_MACOS = [
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   '/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary',
   '/Applications/Chromium.app/Contents/MacOS/Chromium',
 ] as const;
+
+export const DEFAULT_CHROME_CANDIDATES_LINUX = [
+  '/usr/bin/google-chrome',
+  '/usr/bin/google-chrome-stable',
+  '/usr/bin/chromium',
+  '/usr/bin/chromium-browser',
+  '/snap/bin/chromium',
+  '/usr/local/bin/google-chrome',
+  '/usr/local/bin/chromium',
+] as const;
+
+export function getWindowsChromeCandidates(
+  env: NodeJS.ProcessEnv = process.env,
+): string[] {
+  const roots = [
+    env['PROGRAMFILES'],
+    env['PROGRAMFILES(X86)'],
+    env['LOCALAPPDATA'],
+  ].filter((v): v is string => Boolean(v && v.trim().length > 0));
+
+  const suffixes = [
+    'Google\\Chrome\\Application\\chrome.exe',
+    'Google\\Chrome Beta\\Application\\chrome.exe',
+    'Google\\Chrome SxS\\Application\\chrome.exe',
+    'Chromium\\Application\\chrome.exe',
+    'Microsoft\\Edge\\Application\\msedge.exe',
+  ];
+
+  const candidates: string[] = [];
+  for (const root of roots) {
+    for (const suffix of suffixes) {
+      candidates.push(`${root.replace(/[\\/]+$/, '')}\\${suffix}`);
+    }
+  }
+  return candidates;
+}
 
 export const SECRET_REDACT_PATHS = [
   'password',
