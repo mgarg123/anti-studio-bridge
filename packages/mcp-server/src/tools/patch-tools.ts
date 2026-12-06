@@ -122,13 +122,14 @@ export function registerPatchTools(server: McpServer, ctx: AiStudioRuntimeContex
     {
       title: 'Verify Repository Tests After Patch',
       description:
-        'Run the repository test suite safely (no shell injection) and return a compact pass/fail summary.',
+        'Run the repository test or analyzer suite safely via allowlisted runners (auto-detect, npm_script, flutter_analyze, flutter_test, dart_analyze, dart_test, cargo_test, go_test, pytest) and return a compact pass/fail summary.',
       inputSchema: VerifyPatchInputSchema,
     },
     async (input) => {
       try {
         const res = await runPostPatchVerification({
           repositoryRoot: input.repository_root,
+          ...(input.runner ? { runner: input.runner } : {}),
           ...(input.npm_script ? { npmScript: input.npm_script } : {}),
           ...(input.timeout_ms ? { timeoutMs: input.timeout_ms } : {}),
         });

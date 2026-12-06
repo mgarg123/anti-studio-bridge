@@ -250,8 +250,26 @@ export const PlanTaskInputSchema = z.object({
   excluded_files: z.array(z.string().min(1)).optional(),
 });
 
+export const VerifyPatchRunnerSchema = z.enum([
+  'auto',
+  'npm_test',
+  'npm_typecheck',
+  'npm_script',
+  'flutter_analyze',
+  'flutter_test',
+  'dart_analyze',
+  'dart_test',
+  'cargo_test',
+  'go_test',
+  'pytest',
+]);
+export type VerifyPatchRunner = z.infer<typeof VerifyPatchRunnerSchema>;
+
 export const VerifyPatchInputSchema = z.object({
   repository_root: z.string().min(1),
+  runner: VerifyPatchRunnerSchema.optional().describe(
+    'Allowlisted verification runner (defaults to auto-detection). Supports flutter_analyze, flutter_test, dart_analyze, dart_test, npm_test, npm_typecheck, npm_script, cargo_test, go_test, and pytest.',
+  ),
   npm_script: z
     .string()
     .regex(/^[a-zA-Z0-9:_-]+$/)

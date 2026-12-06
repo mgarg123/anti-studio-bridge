@@ -31,7 +31,7 @@ The Anti-Studio Bridge MCP server (`@anti-studio-bridge/mcp-server`) runs over `
 - **`anti_studio_preview_patch`**: Extract and validate unified diff (symlink-safe realpath containment, hunk integrity, git uncommitted-file check; `include_diff?`).
 - **`anti_studio_apply_patch`**: Apply validated diff only with explicit `approved: true`, saving a rollback backup snapshot.
 - **`anti_studio_rollback_patch`**: Restore original files and remove created files from backup.
-- **`anti_studio_verify_patch`**: Safely run project tests (`npm test` / `cargo test` / `go test` / `pytest` or allowlisted `npm_script`) via `execFile` and return a compact summary.
+- **`anti_studio_verify_patch`**: Safely run project tests or analyzers (`auto`, `npm_test`, `npm_typecheck`, `npm_script`, `flutter_analyze`, `flutter_test`, `dart_analyze`, `dart_test`, `cargo_test`, `go_test`, `pytest`) via `execFile` and return a compact summary.
 
 ### Telemetry & Retention
 - **`anti_studio_analytics`**: Query SQLite usage telemetry, model stats, error codes, and estimated Antigravity quota savings (`window_days?`).

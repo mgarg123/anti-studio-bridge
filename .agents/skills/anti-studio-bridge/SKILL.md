@@ -36,7 +36,8 @@ Use **Anti-Studio Bridge** (`anti_studio_*` MCP tools) whenever a task requires 
    - Never modify files automatically from raw model text.
    - Call `anti_studio_preview_patch` first to validate paths, symlinks, hunks, and git cleanliness.
    - Present the summary/diff to the user and wait for explicit approval.
-   - Only after user authorization, call `anti_studio_apply_patch` with `approved: true`, then call `anti_studio_verify_patch` to run project tests cleanly. Use `anti_studio_rollback_patch` if needed.
+   - Only after user authorization, call `anti_studio_apply_patch` with `approved: true`, then call `anti_studio_verify_patch` (auto-detect or explicit `runner` such as `flutter_analyze` / `flutter_test`, or `npm_script`) to verify the repository cleanly. Use `anti_studio_rollback_patch` if needed.
+   - If `anti_studio_verify_patch` fails: fix only trivial 1–2 line lint/syntax issues directly; for non-trivial or multi-file analyze/compile/test failures, pass `tailOutput` back to the same Anti-Studio Bridge thread (`anti_studio_prepare_task` with `previous_task_id` + `anti_studio_submit_task` with `continue_session: true`) instead of debugging locally.
 
 ## Guardrails
 

@@ -10,6 +10,7 @@ import {
   parseUnifiedDiff,
   previewPatch,
   recountUnifiedDiff,
+  resolveVerificationCommand,
   rollbackPatch,
   runPostPatchVerification,
 } from '@anti-studio-bridge/patch-engine';
@@ -282,6 +283,45 @@ describe('patch-engine', () => {
         npmScript: 'test; rm -rf /',
       }),
     ).rejects.toThrowError(AntiStudioBridgeError);
+  });
+
+  it('resolves Flutter/Dart auto-detection and explicit allowlisted runners safely', () => {
+    const { repoDir } = initTempGitRepo();
+    roots.push(path.dirname(repoDir));
+
+    // Pure Dart pubspec.yaml -> dart test
+    fs.writeFileSync(
+      path.join(repoDir, 'pubspec.yaml'),
+      'name: dart_pkg\nenvironment:\n  sdk: ^3.5.0\n',
+      'utf8',
+    );
+    expect(resolveVerificationCommand(repoDir)).toEqual({ cmd: 'dart', args: ['test'] });
+
+    // Flutter pubspec.yaml -> flutter test
+    fs.writeFileSync(
+      path.join(repoDir, 'pubspec.yaml'),
+      'name: flutter_app\ndependencies:\n  flutter:\n    sdk: flutter\n',
+      'utf8',
+    );
+    expect(resolveVerificationCommand(repoDir)).toEqual({ cmd: 'flutter', args: ['test'] });
+
+    // Explicit allowlisted runners
+    expect(resolveVerificationCommand(repoDir, 'flutter_analyze')).toEqual({
+      cmd: 'flutter',
+      args: ['analyze'],
+    });
+    expect(resolveVerificationCommand(repoDir, 'dart_analyze')).toEqual({
+      cmd: 'dart',
+      args: ['analyze'],
+    });
+
+    // Validation errors
+    expect(() => resolveVerificationCommand(repoDir, 'npm_script')).toThrowError(
+      AntiStudioBridgeError,
+    );
+    expect(() =>
+      resolveVerificationCommand(repoDir, 'flutter_test', 'build'),
+    ).toThrowError(AntiStudioBridgeError);
   });
 
   it('converts multi-file JSON search/replace edits into exact unified diffs and does not truncate undercounted raw diffs', () => {

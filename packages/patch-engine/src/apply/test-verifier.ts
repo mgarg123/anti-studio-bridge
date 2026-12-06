@@ -2,12 +2,13 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { AntiStudioBridgeError } from '@anti-studio-bridge/shared';
+import { AntiStudioBridgeError, type VerifyPatchRunner } from '@anti-studio-bridge/shared';
 
 const execFileAsync = promisify(execFile);
 
 export interface VerifyPatchTestsOptions {
   repositoryRoot: string;
+  runner?: VerifyPatchRunner;
   npmScript?: string;
   timeoutMs?: number;
 }
@@ -32,7 +33,7 @@ export async function runPostPatchVerification(
     );
   }
 
-  const resolvedCmd = detectVerificationCommand(resolvedRoot, options.npmScript);
+  const resolvedCmd = resolveVerificationCommand(resolvedRoot, options.runner, options.npmScript);
   const startedAt = Date.now();
 
   try {
@@ -72,31 +73,68 @@ export async function runPostPatchVerification(
   }
 }
 
-function detectVerificationCommand(
+const STATIC_RUNNER_COMMANDS: Record<
+  Exclude<VerifyPatchRunner, 'auto' | 'npm_script'>,
+  { cmd: string; args: string[] }
+> = {
+  npm_test: { cmd: 'npm', args: ['test'] },
+  npm_typecheck: { cmd: 'npm', args: ['run', 'typecheck'] },
+  flutter_analyze: { cmd: 'flutter', args: ['analyze'] },
+  flutter_test: { cmd: 'flutter', args: ['test'] },
+  dart_analyze: { cmd: 'dart', args: ['analyze'] },
+  dart_test: { cmd: 'dart', args: ['test'] },
+  cargo_test: { cmd: 'cargo', args: ['test'] },
+  go_test: { cmd: 'go', args: ['test', './...'] },
+  pytest: { cmd: 'pytest', args: ['-q'] },
+};
+
+function resolveNpmScriptCommand(repoRoot: string, npmScript: string): { cmd: string; args: string[] } {
+  if (!/^[a-zA-Z0-9:_-]+$/.test(npmScript)) {
+    throw new AntiStudioBridgeError(
+      'INVALID_INPUT',
+      `Invalid npm script name "${npmScript}". Only alphanumeric, ':', '_', and '-' are allowed.`,
+    );
+  }
+  const pkgPath = path.join(repoRoot, 'package.json');
+  if (!fs.existsSync(pkgPath)) {
+    throw new AntiStudioBridgeError('NOT_FOUND', `No package.json found at ${repoRoot}`);
+  }
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as {
+    scripts?: Record<string, string>;
+  };
+  if (!pkg.scripts || !pkg.scripts[npmScript]) {
+    throw new AntiStudioBridgeError(
+      'NOT_FOUND',
+      `npm script "${npmScript}" is not defined in ${pkgPath}.`,
+    );
+  }
+  return { cmd: 'npm', args: ['run', npmScript] };
+}
+
+export function resolveVerificationCommand(
   repoRoot: string,
+  runner: VerifyPatchRunner = 'auto',
   npmScript?: string,
 ): { cmd: string; args: string[] } {
   if (npmScript) {
-    if (!/^[a-zA-Z0-9:_-]+$/.test(npmScript)) {
+    if (runner !== 'auto' && runner !== 'npm_script') {
       throw new AntiStudioBridgeError(
         'INVALID_INPUT',
-        `Invalid npm script name "${npmScript}". Only alphanumeric, ':', '_', and '-' are allowed.`,
+        `Cannot combine runner "${runner}" with npm_script "${npmScript}". Use runner "npm_script" or omit runner.`,
       );
     }
-    const pkgPath = path.join(repoRoot, 'package.json');
-    if (!fs.existsSync(pkgPath)) {
-      throw new AntiStudioBridgeError('NOT_FOUND', `No package.json found at ${repoRoot}`);
-    }
-    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as {
-      scripts?: Record<string, string>;
-    };
-    if (!pkg.scripts || !pkg.scripts[npmScript]) {
-      throw new AntiStudioBridgeError(
-        'NOT_FOUND',
-        `npm script "${npmScript}" is not defined in ${pkgPath}.`,
-      );
-    }
-    return { cmd: 'npm', args: ['run', npmScript] };
+    return resolveNpmScriptCommand(repoRoot, npmScript);
+  }
+
+  if (runner === 'npm_script') {
+    throw new AntiStudioBridgeError(
+      'INVALID_INPUT',
+      'runner "npm_script" requires npm_script to be provided.',
+    );
+  }
+
+  if (runner !== 'auto') {
+    return STATIC_RUNNER_COMMANDS[runner];
   }
 
   const pkgPath = path.join(repoRoot, 'package.json');
@@ -110,6 +148,13 @@ function detectVerificationCommand(
     if (pkg.scripts?.['typecheck']) {
       return { cmd: 'npm', args: ['run', 'typecheck'] };
     }
+  }
+
+  const pubspecPath = path.join(repoRoot, 'pubspec.yaml');
+  if (fs.existsSync(pubspecPath)) {
+    const pubspec = fs.readFileSync(pubspecPath, 'utf8');
+    const isFlutter = /^\s*flutter\s*:/m.test(pubspec) || /sdk:\s*flutter\b/m.test(pubspec);
+    return isFlutter ? { cmd: 'flutter', args: ['test'] } : { cmd: 'dart', args: ['test'] };
   }
 
   if (fs.existsSync(path.join(repoRoot, 'Cargo.toml'))) {
@@ -127,7 +172,7 @@ function detectVerificationCommand(
 
   throw new AntiStudioBridgeError(
     'NOT_FOUND',
-    `Could not auto-detect a test runner in ${repoRoot}. Specify npm_script explicitly.`,
+    `Could not auto-detect a test runner in ${repoRoot}. Specify runner or npm_script explicitly.`,
   );
 }
 
@@ -139,7 +184,9 @@ function summarizeCommandOutput(raw: string, passed: boolean): string {
   }
 
   const failureLines = lines.filter((l) =>
-    /FAIL|ERROR|AssertionError|Expected|Received|✕|×|error TS\d+/i.test(l),
+    /FAIL|ERROR|AssertionError|Expected|Received|✕|×|error TS\d+|\berror\s+•|Some tests failed|EXCEPTION CAUGHT BY|Compiler message:/i.test(
+      l,
+    ),
   );
   const selected = failureLines.length > 0 ? failureLines.slice(0, 20) : lines.slice(-20);
   const text = selected.join('\n');
