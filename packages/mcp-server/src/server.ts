@@ -1,24 +1,24 @@
 import { McpServer } from '@modelcontextprotocol/server';
 import {
   createLogger,
-  resolveNeonPaths,
-} from '@neon-bridge/shared';
-import { AiStudioClient } from '@neon-bridge/browser';
+  resolveAiStudioPaths,
+} from '@aistudio-bridge/shared';
+import { AiStudioClient } from '@aistudio-bridge/browser';
 import {
   SettingsStore,
   TaskArtifactStore,
   TaskExecutionQueue,
   TaskManager,
   TaskStore,
-} from '@neon-bridge/task-engine';
-import { type NeonRuntimeContext, registerNeonTools } from './tools/register-tools.js';
-import { registerNeonResources } from './resources/register-resources.js';
-import { registerNeonPrompts } from './prompts/register-prompts.js';
+} from '@aistudio-bridge/task-engine';
+import { type AiStudioRuntimeContext, registerAiStudioTools } from './tools/register-tools.js';
+import { registerAiStudioResources } from './resources/register-resources.js';
+import { registerAiStudioPrompts } from './prompts/register-prompts.js';
 
 const logger = createLogger('mcp-server');
 
-export function createNeonRuntime(rootDir?: string): NeonRuntimeContext {
-  const paths = resolveNeonPaths(rootDir);
+export function createAiStudioRuntime(rootDir?: string): AiStudioRuntimeContext {
+  const paths = resolveAiStudioPaths(rootDir);
   const taskStore = new TaskStore(paths.databasePath);
   const artifactStore = new TaskArtifactStore(paths);
   const settingsStore = new SettingsStore(paths, taskStore);
@@ -48,10 +48,10 @@ export function createNeonRuntime(rootDir?: string): NeonRuntimeContext {
   };
 }
 
-export function createNeonMcpServer(runtime: NeonRuntimeContext): McpServer {
+export function createAiStudioMcpServer(runtime: AiStudioRuntimeContext): McpServer {
   const server = new McpServer(
     {
-      name: 'neon-bridge',
+      name: 'aistudio-bridge',
       version: '0.1.0',
     },
     {
@@ -63,14 +63,14 @@ export function createNeonMcpServer(runtime: NeonRuntimeContext): McpServer {
     },
   );
 
-  registerNeonTools(server, runtime);
-  registerNeonResources(server, runtime);
-  registerNeonPrompts(server);
-  logger.info({ rootDir: runtime.paths.rootDir }, 'Initialized Neon Bridge MCP server');
+  registerAiStudioTools(server, runtime);
+  registerAiStudioResources(server, runtime);
+  registerAiStudioPrompts(server);
+  logger.info({ rootDir: runtime.paths.rootDir }, 'Initialized AIStudio Bridge MCP server');
   return server;
 }
 
-export async function shutdownRuntime(runtime: NeonRuntimeContext): Promise<void> {
+export async function shutdownRuntime(runtime: AiStudioRuntimeContext): Promise<void> {
   const affectedTaskIds = runtime.taskQueue.cancelAll('MCP server shutting down');
   for (const taskId of affectedTaskIds) {
     try {

@@ -4,25 +4,25 @@ import { z } from 'zod';
 import {
   GetResultInputSchema,
   ListTasksInputSchema,
-  NeonBridgeError,
+  AiStudioBridgeError,
   PlanTaskInputSchema,
   PrepareTaskInputSchema,
   RouteTaskInputSchema,
   SubmitTaskInputSchema,
   TaskIdInputSchema,
-  toNeonBridgeError,
-} from '@neon-bridge/shared';
+  toAiStudioBridgeError,
+} from '@aistudio-bridge/shared';
 import {
   planTaskDeterministically,
   routeTaskDeterministically,
-} from '@neon-bridge/task-engine';
-import { type NeonRuntimeContext, errorResult, jsonTextResult } from './tool-helpers.js';
+} from '@aistudio-bridge/task-engine';
+import { type AiStudioRuntimeContext, errorResult, jsonTextResult } from './tool-helpers.js';
 
-export function registerTaskTools(server: McpServer, ctx: NeonRuntimeContext): void {
+export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext): void {
   server.registerTool(
-    'neon_route_task',
+    'aistudio_route_task',
     {
-      title: 'Route Neon Task Deterministically',
+      title: 'Route AIStudio Task Deterministically',
       description:
         'Determine optimal preset, system instruction profile, thinking level, and context budget for a task using local rule-based routing (zero LLM quota).',
       inputSchema: RouteTaskInputSchema,
@@ -51,7 +51,7 @@ export function registerTaskTools(server: McpServer, ctx: NeonRuntimeContext): v
   );
 
   server.registerTool(
-    'neon_plan_task',
+    'aistudio_plan_task',
     {
       title: 'Plan Multi-Step Delegation',
       description:
@@ -78,9 +78,9 @@ export function registerTaskTools(server: McpServer, ctx: NeonRuntimeContext): v
   );
 
   server.registerTool(
-    'neon_prepare_task',
+    'aistudio_prepare_task',
     {
-      title: 'Prepare Neon Task',
+      title: 'Prepare AIStudio Task',
       description:
         'Prepare a task prompt and manifest locally in SQLite and data/tasks/, returning a compact manifest and task_id.',
       inputSchema: PrepareTaskInputSchema,
@@ -139,7 +139,7 @@ export function registerTaskTools(server: McpServer, ctx: NeonRuntimeContext): v
   );
 
   server.registerTool(
-    'neon_inspect_context',
+    'aistudio_inspect_context',
     {
       title: 'Inspect Prepared Task Context',
       description:
@@ -179,9 +179,9 @@ export function registerTaskTools(server: McpServer, ctx: NeonRuntimeContext): v
   );
 
   server.registerTool(
-    'neon_submit_task',
+    'aistudio_submit_task',
     {
-      title: 'Submit Neon Task',
+      title: 'Submit AIStudio Task',
       description:
         'Queue and submit a previously prepared task to Google AI Studio. Supports priority ordering, follow-up thread continuation, and async polling.',
       inputSchema: SubmitTaskInputSchema,
@@ -220,7 +220,7 @@ export function registerTaskTools(server: McpServer, ctx: NeonRuntimeContext): v
               );
               ctx.taskManager.completeTask(task.id, result);
             } catch (err) {
-              const bridgeErr = toNeonBridgeError(err);
+              const bridgeErr = toAiStudioBridgeError(err);
               if (bridgeErr.code === 'TASK_CANCELLED') {
                 ctx.taskManager.cancelTask(task.id, bridgeErr.message);
               } else {
@@ -243,7 +243,7 @@ export function registerTaskTools(server: McpServer, ctx: NeonRuntimeContext): v
             status: 'SUBMITTING',
             queuePosition: queued.position,
             message:
-              'Task queued for execution. Poll neon_get_task_status and retrieve via neon_get_result.',
+              'Task queued for execution. Poll aistudio_get_task_status and retrieve via aistudio_get_result.',
           });
         }
 
@@ -261,11 +261,11 @@ export function registerTaskTools(server: McpServer, ctx: NeonRuntimeContext): v
   );
 
   server.registerTool(
-    'neon_cancel_task',
+    'aistudio_cancel_task',
     {
-      title: 'Cancel Neon Task',
+      title: 'Cancel AIStudio Task',
       description:
-        'Cancel a queued, submitting, or generating Neon Bridge task (stopping live AI Studio generation if active).',
+        'Cancel a queued, submitting, or generating AIStudio Bridge task (stopping live AI Studio generation if active).',
       inputSchema: TaskIdInputSchema,
     },
     async ({ task_id }) => {
@@ -294,13 +294,13 @@ export function registerTaskTools(server: McpServer, ctx: NeonRuntimeContext): v
         }
 
         if (task.status === 'COMPLETED' || task.status === 'CANCELLED') {
-          throw new NeonBridgeError(
+          throw new AiStudioBridgeError(
             'INVALID_STATE_TRANSITION',
             `Cannot cancel task ${task_id} because it is already ${task.status}.`,
           );
         }
 
-        const cancelled = ctx.taskManager.cancelTask(task_id, 'Cancelled via neon_cancel_task');
+        const cancelled = ctx.taskManager.cancelTask(task_id, 'Cancelled via aistudio_cancel_task');
         return jsonTextResult({
           cancelled: true,
           task_id: cancelled.id,
@@ -313,10 +313,10 @@ export function registerTaskTools(server: McpServer, ctx: NeonRuntimeContext): v
   );
 
   server.registerTool(
-    'neon_get_task_status',
+    'aistudio_get_task_status',
     {
-      title: 'Get Neon Task Status',
-      description: 'Retrieve the current execution status and metadata of a Neon Bridge task.',
+      title: 'Get AIStudio Task Status',
+      description: 'Retrieve the current execution status and metadata of a AIStudio Bridge task.',
       inputSchema: TaskIdInputSchema,
     },
     async ({ task_id }) => {
@@ -330,9 +330,9 @@ export function registerTaskTools(server: McpServer, ctx: NeonRuntimeContext): v
   );
 
   server.registerTool(
-    'neon_get_result',
+    'aistudio_get_result',
     {
-      title: 'Get Neon Task Result',
+      title: 'Get AIStudio Task Result',
       description: 'Retrieve a completed task response in compact (default) or full mode.',
       inputSchema: GetResultInputSchema,
     },
@@ -350,10 +350,10 @@ export function registerTaskTools(server: McpServer, ctx: NeonRuntimeContext): v
   );
 
   server.registerTool(
-    'neon_list_tasks',
+    'aistudio_list_tasks',
     {
-      title: 'List Neon Tasks',
-      description: 'List recent Neon Bridge tasks stored in local SQLite persistence.',
+      title: 'List AIStudio Tasks',
+      description: 'List recent AIStudio Bridge tasks stored in local SQLite persistence.',
       inputSchema: ListTasksInputSchema,
     },
     async ({ status, limit }) => {

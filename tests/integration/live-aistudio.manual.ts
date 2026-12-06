@@ -8,12 +8,12 @@
  *   node apps/cli/dist/index.js e2e
  */
 import assert from 'node:assert/strict';
-import { resolveNeonPaths } from '@neon-bridge/shared';
-import { AiStudioClient } from '@neon-bridge/browser';
-import { SettingsStore, TaskArtifactStore, TaskManager, TaskStore } from '@neon-bridge/task-engine';
+import { resolveAiStudioPaths } from '@aistudio-bridge/shared';
+import { AiStudioClient } from '@aistudio-bridge/browser';
+import { SettingsStore, TaskArtifactStore, TaskManager, TaskStore } from '@aistudio-bridge/task-engine';
 
 async function runManualLiveIntegration(): Promise<void> {
-  const paths = resolveNeonPaths();
+  const paths = resolveAiStudioPaths();
   const taskStore = new TaskStore(paths.databasePath);
   const artifactStore = new TaskArtifactStore(paths);
   const settingsStore = new SettingsStore(paths, taskStore);

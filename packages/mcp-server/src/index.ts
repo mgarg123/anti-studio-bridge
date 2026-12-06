@@ -2,8 +2,8 @@
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
-import { createLogger } from '@neon-bridge/shared';
-import { createNeonMcpServer, createNeonRuntime, shutdownRuntime } from './server.js';
+import { createLogger } from '@aistudio-bridge/shared';
+import { createAiStudioMcpServer, createAiStudioRuntime, shutdownRuntime } from './server.js';
 
 export * from './server.js';
 export * from './tools/register-tools.js';
@@ -23,8 +23,8 @@ function isExecutedDirectly(): boolean {
 }
 
 if (isExecutedDirectly()) {
-  const runtime = createNeonRuntime();
-  const handle = serveStdio(() => createNeonMcpServer(runtime), {
+  const runtime = createAiStudioRuntime();
+  const handle = serveStdio(() => createAiStudioMcpServer(runtime), {
     onerror(error) {
       logger.error({ err: error }, 'MCP stdio transport error');
     },

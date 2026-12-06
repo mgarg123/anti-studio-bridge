@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { NeonBridgeError } from '@neon-bridge/shared';
+import { AiStudioBridgeError } from '@aistudio-bridge/shared';
 
 const execFileAsync = promisify(execFile);
 
@@ -26,7 +26,7 @@ export async function runPostPatchVerification(
 ): Promise<VerifyPatchTestsResult> {
   const resolvedRoot = path.resolve(options.repositoryRoot);
   if (!fs.existsSync(resolvedRoot) || !fs.statSync(resolvedRoot).isDirectory()) {
-    throw new NeonBridgeError(
+    throw new AiStudioBridgeError(
       'NOT_FOUND',
       `Repository root does not exist: ${options.repositoryRoot}`,
     );
@@ -78,20 +78,20 @@ function detectVerificationCommand(
 ): { cmd: string; args: string[] } {
   if (npmScript) {
     if (!/^[a-zA-Z0-9:_-]+$/.test(npmScript)) {
-      throw new NeonBridgeError(
+      throw new AiStudioBridgeError(
         'INVALID_INPUT',
         `Invalid npm script name "${npmScript}". Only alphanumeric, ':', '_', and '-' are allowed.`,
       );
     }
     const pkgPath = path.join(repoRoot, 'package.json');
     if (!fs.existsSync(pkgPath)) {
-      throw new NeonBridgeError('NOT_FOUND', `No package.json found at ${repoRoot}`);
+      throw new AiStudioBridgeError('NOT_FOUND', `No package.json found at ${repoRoot}`);
     }
     const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as {
       scripts?: Record<string, string>;
     };
     if (!pkg.scripts || !pkg.scripts[npmScript]) {
-      throw new NeonBridgeError(
+      throw new AiStudioBridgeError(
         'NOT_FOUND',
         `npm script "${npmScript}" is not defined in ${pkgPath}.`,
       );
@@ -125,7 +125,7 @@ function detectVerificationCommand(
     return { cmd: 'pytest', args: ['-q'] };
   }
 
-  throw new NeonBridgeError(
+  throw new AiStudioBridgeError(
     'NOT_FOUND',
     `Could not auto-detect a test runner in ${repoRoot}. Specify npm_script explicitly.`,
   );

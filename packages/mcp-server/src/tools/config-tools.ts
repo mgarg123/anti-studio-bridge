@@ -3,14 +3,14 @@ import {
   ManagePresetsInputSchema,
   ManageProfilesInputSchema,
   SetSettingsInputSchema,
-} from '@neon-bridge/shared';
-import { type NeonRuntimeContext, errorResult, jsonTextResult } from './tool-helpers.js';
+} from '@aistudio-bridge/shared';
+import { type AiStudioRuntimeContext, errorResult, jsonTextResult } from './tool-helpers.js';
 
-export function registerConfigTools(server: McpServer, ctx: NeonRuntimeContext): void {
+export function registerConfigTools(server: McpServer, ctx: AiStudioRuntimeContext): void {
   server.registerTool(
-    'neon_get_settings',
+    'aistudio_get_settings',
     {
-      title: 'Get Neon Settings',
+      title: 'Get AIStudio Settings',
       description:
         'Retrieve current model, thinking level, system instruction profile IDs, and configuration presets.',
     },
@@ -40,11 +40,11 @@ export function registerConfigTools(server: McpServer, ctx: NeonRuntimeContext):
   );
 
   server.registerTool(
-    'neon_set_settings',
+    'aistudio_set_settings',
     {
-      title: 'Set Neon Settings',
+      title: 'Set AIStudio Settings',
       description:
-        'Update Neon Bridge model selection, thinking level, system instruction profile, preset, or tool/advanced settings.',
+        'Update AIStudio Bridge model selection, thinking level, system instruction profile, preset, or tool/advanced settings.',
       inputSchema: SetSettingsInputSchema,
     },
     async (input) => {
@@ -83,7 +83,7 @@ export function registerConfigTools(server: McpServer, ctx: NeonRuntimeContext):
   );
 
   server.registerTool(
-    'neon_manage_profiles',
+    'aistudio_manage_profiles',
     {
       title: 'Manage System Instruction Profiles',
       description:
@@ -122,7 +122,7 @@ export function registerConfigTools(server: McpServer, ctx: NeonRuntimeContext):
   );
 
   server.registerTool(
-    'neon_manage_presets',
+    'aistudio_manage_presets',
     {
       title: 'Manage Configuration Presets',
       description:

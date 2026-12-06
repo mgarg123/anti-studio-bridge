@@ -1,5 +1,5 @@
 import type { Page } from 'playwright';
-import { NeonBridgeError, type ThinkingLevel, createLogger } from '@neon-bridge/shared';
+import { AiStudioBridgeError, type ThinkingLevel, createLogger } from '@aistudio-bridge/shared';
 import { AI_STUDIO_SELECTORS, findFirstVisibleLocator } from '../ai-studio/selectors.js';
 import { ensureRunSettingsOpen, escapeRegex, readTextList } from './settings-helpers.js';
 
@@ -69,7 +69,7 @@ export class ThinkingAndSystemManager {
     );
 
     if (!control) {
-      throw new NeonBridgeError(
+      throw new AiStudioBridgeError(
         'SETTING_UNAVAILABLE',
         `Thinking level control is not visible for the selected model in AI Studio (requested "${requestedLevel}").`,
         {
@@ -88,7 +88,7 @@ export class ThinkingAndSystemManager {
         .filter({ hasText: new RegExp(`^${escapeRegex(requestedLevel)}$`, 'i') })
         .first();
       if (!(await target.isVisible().catch(() => false))) {
-        throw new NeonBridgeError(
+        throw new AiStudioBridgeError(
           'SETTING_UNAVAILABLE',
           `Thinking level "${requestedLevel}" is not available for the selected model. Available: ${available.join(', ') || 'none'}`,
           { details: { requestedLevel, available } },
@@ -110,7 +110,7 @@ export class ThinkingAndSystemManager {
 
     if (!(await match.isVisible().catch(() => false))) {
       await page.keyboard.press('Escape').catch(() => undefined);
-      throw new NeonBridgeError(
+      throw new AiStudioBridgeError(
         'SETTING_UNAVAILABLE',
         `Thinking level "${requestedLevel}" is not supported by the current model. Available options: ${available.join(', ') || 'none'}`,
         { details: { requestedLevel, available } },
@@ -122,7 +122,7 @@ export class ThinkingAndSystemManager {
 
     const verified = await this.getCurrentThinkingLevel(page);
     if (verified && !new RegExp(`^${escapeRegex(requestedLevel)}$`, 'i').test(verified)) {
-      throw new NeonBridgeError(
+      throw new AiStudioBridgeError(
         'SETTING_UNAVAILABLE',
         `Requested thinking level "${requestedLevel}", but UI reports "${verified}".`,
       );

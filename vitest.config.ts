@@ -7,12 +7,12 @@ const rootDir = path.dirname(fileURLToPath(import.meta.url));
 export default defineConfig({
   resolve: {
     alias: {
-      '@neon-bridge/shared': path.resolve(rootDir, 'packages/shared/src/index.ts'),
-      '@neon-bridge/context-engine': path.resolve(rootDir, 'packages/context-engine/src/index.ts'),
-      '@neon-bridge/patch-engine': path.resolve(rootDir, 'packages/patch-engine/src/index.ts'),
-      '@neon-bridge/task-engine': path.resolve(rootDir, 'packages/task-engine/src/index.ts'),
-      '@neon-bridge/browser': path.resolve(rootDir, 'packages/browser/src/index.ts'),
-      '@neon-bridge/mcp-server': path.resolve(rootDir, 'packages/mcp-server/src/index.ts'),
+      '@aistudio-bridge/shared': path.resolve(rootDir, 'packages/shared/src/index.ts'),
+      '@aistudio-bridge/context-engine': path.resolve(rootDir, 'packages/context-engine/src/index.ts'),
+      '@aistudio-bridge/patch-engine': path.resolve(rootDir, 'packages/patch-engine/src/index.ts'),
+      '@aistudio-bridge/task-engine': path.resolve(rootDir, 'packages/task-engine/src/index.ts'),
+      '@aistudio-bridge/browser': path.resolve(rootDir, 'packages/browser/src/index.ts'),
+      '@aistudio-bridge/mcp-server': path.resolve(rootDir, 'packages/mcp-server/src/index.ts'),
     },
   },
   test: {

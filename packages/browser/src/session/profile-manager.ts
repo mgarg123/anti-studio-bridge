@@ -4,10 +4,10 @@ import path from 'node:path';
 import { chromium, type BrowserContext, type Page } from 'playwright';
 import {
   DEFAULT_CHROME_CANDIDATES_MACOS,
-  NeonBridgeError,
+  AiStudioBridgeError,
   createLogger,
   ensureDirExists,
-} from '@neon-bridge/shared';
+} from '@aistudio-bridge/shared';
 
 const logger = createLogger('browser:profile');
 
@@ -22,7 +22,7 @@ export interface BrowserSessionOptions {
 export function resolveChromeExecutable(preferredPath?: string): string | null {
   const candidates = [
     preferredPath,
-    process.env['NEON_CHROME_PATH'],
+    process.env['AISTUDIO_CHROME_PATH'],
     ...DEFAULT_CHROME_CANDIDATES_MACOS,
   ].filter((p): p is string => Boolean(p && p.trim().length > 0));
 
@@ -64,7 +64,7 @@ export class BrowserSessionManager {
 
     const ctx = this.context;
     if (!ctx) {
-      throw new NeonBridgeError(
+      throw new AiStudioBridgeError(
         'BROWSER_NOT_AVAILABLE',
         'Failed to initialize persistent Chrome context',
       );
@@ -127,7 +127,7 @@ export class BrowserSessionManager {
         msg.includes('lock') ||
         msg.includes('already in use');
 
-      throw new NeonBridgeError(
+      throw new AiStudioBridgeError(
         'BROWSER_NOT_AVAILABLE',
         isProfileLocked
           ? `Chrome profile directory is already in use: ${this.options.profileDir}`
@@ -135,8 +135,8 @@ export class BrowserSessionManager {
         {
           cause: err,
           remediation: isProfileLocked
-            ? 'Close any other running Neon Bridge Chrome window using this profile and retry.'
-            : 'Verify Google Chrome is installed or set NEON_CHROME_PATH to a valid Chrome binary.',
+            ? 'Close any other running AIStudio Bridge Chrome window using this profile and retry.'
+            : 'Verify Google Chrome is installed or set AISTUDIO_CHROME_PATH to a valid Chrome binary.',
         },
       );
     }
@@ -186,17 +186,17 @@ function assertProfileNotLockedByLiveProcess(profileDir: string): void {
 
   try {
     process.kill(pid, 0);
-    throw new NeonBridgeError(
+    throw new AiStudioBridgeError(
       'BROWSER_NOT_AVAILABLE',
       `Chrome profile "${profileDir}" is currently locked by active process PID ${pid}.`,
       {
         details: { profileDir, lockHost, pid },
         remediation:
-          'Close the other Chrome or Neon Bridge MCP/CLI process holding this profile, or use the already-running Antigravity MCP server.',
+          'Close the other Chrome or AIStudio Bridge MCP/CLI process holding this profile, or use the already-running Antigravity MCP server.',
       },
     );
   } catch (err) {
-    if (err instanceof NeonBridgeError) {
+    if (err instanceof AiStudioBridgeError) {
       throw err;
     }
     // ESRCH means PID no longer exists (stale SingletonLock left by a prior crash)

@@ -3,14 +3,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  NeonBridgeError,
-  type NeonPaths,
+  AiStudioBridgeError,
+  type AiStudioPaths,
   atomicWriteFileSync,
   ensureDirExists,
-} from '@neon-bridge/shared';
+} from '@aistudio-bridge/shared';
 
 export interface GlobalInstallOptions {
-  paths: NeonPaths;
+  paths: AiStudioPaths;
   geminiConfigDir?: string;
   nodeExecutable?: string;
   skipBuild?: boolean;
@@ -64,7 +64,7 @@ function readMcpConfigObject(mcpConfigPath: string): Record<string, unknown> {
   }
   const parsed = JSON.parse(rawText) as unknown;
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new NeonBridgeError(
+    throw new AiStudioBridgeError(
       'INVALID_INPUT',
       `Existing ${mcpConfigPath} is not a JSON object; aborting to avoid data loss.`,
     );
@@ -75,7 +75,7 @@ function readMcpConfigObject(mcpConfigPath: string): Record<string, unknown> {
     serversRaw !== undefined &&
     (typeof serversRaw !== 'object' || serversRaw === null || Array.isArray(serversRaw))
   ) {
-    throw new NeonBridgeError(
+    throw new AiStudioBridgeError(
       'INVALID_INPUT',
       `Existing ${mcpConfigPath} has a non-object "mcpServers" field; aborting.`,
     );
@@ -83,12 +83,12 @@ function readMcpConfigObject(mcpConfigPath: string): Record<string, unknown> {
   return record;
 }
 
-export function installNeonBridge(options: GlobalInstallOptions): GlobalInstallResult {
+export function installAiStudioBridge(options: GlobalInstallOptions): GlobalInstallResult {
   const { paths } = options;
   const geminiConfigDir = resolveGeminiConfigDir(options.geminiConfigDir);
   const mcpConfigPath = path.join(geminiConfigDir, 'mcp_config.json');
-  const skillSrcPath = path.join(paths.rootDir, '.agents', 'skills', 'neon-bridge', 'SKILL.md');
-  const skillDestDir = path.join(geminiConfigDir, 'skills', 'neon-bridge');
+  const skillSrcPath = path.join(paths.rootDir, '.agents', 'skills', 'aistudio-bridge', 'SKILL.md');
+  const skillDestDir = path.join(geminiConfigDir, 'skills', 'aistudio-bridge');
   const skillDestPath = path.join(skillDestDir, 'SKILL.md');
   const serverEntryPath = path.join(paths.rootDir, 'packages', 'mcp-server', 'dist', 'index.js');
 
@@ -100,16 +100,16 @@ export function installNeonBridge(options: GlobalInstallOptions): GlobalInstallR
   }
 
   if (!fs.existsSync(serverEntryPath)) {
-    throw new NeonBridgeError(
+    throw new AiStudioBridgeError(
       'NOT_FOUND',
       `Built MCP server entrypoint not found at ${serverEntryPath}. Run 'npm run build' first.`,
     );
   }
 
   if (!fs.existsSync(skillSrcPath)) {
-    throw new NeonBridgeError(
+    throw new AiStudioBridgeError(
       'NOT_FOUND',
-      `Neon Bridge SKILL.md not found at ${skillSrcPath}.`,
+      `AIStudio Bridge SKILL.md not found at ${skillSrcPath}.`,
     );
   }
 
@@ -117,22 +117,22 @@ export function installNeonBridge(options: GlobalInstallOptions): GlobalInstallR
 
   const parsedConfig = readMcpConfigObject(mcpConfigPath);
   if (fs.existsSync(mcpConfigPath)) {
-    fs.copyFileSync(mcpConfigPath, `${mcpConfigPath}.neon-bridge.backup`);
+    fs.copyFileSync(mcpConfigPath, `${mcpConfigPath}.aistudio-bridge.backup`);
   }
 
   const existingServers = (parsedConfig['mcpServers'] as Record<string, unknown> | undefined) ?? {};
-  const preservedServers = Object.keys(existingServers).filter((k) => k !== 'neon-bridge');
+  const preservedServers = Object.keys(existingServers).filter((k) => k !== 'aistudio-bridge');
 
   const mergedConfig: Record<string, unknown> = {
     ...parsedConfig,
     mcpServers: {
       ...existingServers,
-      'neon-bridge': {
+      'aistudio-bridge': {
         command: resolveStableNodeExecutable(options.nodeExecutable),
         args: [serverEntryPath],
         env: {
-          NEON_BRIDGE_HOME: paths.rootDir,
-          NEON_DATA_DIR: paths.dataDir,
+          AISTUDIO_BRIDGE_HOME: paths.rootDir,
+          AISTUDIO_DATA_DIR: paths.dataDir,
         },
       },
     },
@@ -147,14 +147,14 @@ export function installNeonBridge(options: GlobalInstallOptions): GlobalInstallR
   const verifyJson = JSON.parse(fs.readFileSync(mcpConfigPath, 'utf8')) as {
     mcpServers?: Record<string, unknown>;
   };
-  if (!verifyJson.mcpServers || !verifyJson.mcpServers['neon-bridge']) {
-    throw new NeonBridgeError(
+  if (!verifyJson.mcpServers || !verifyJson.mcpServers['aistudio-bridge']) {
+    throw new AiStudioBridgeError(
       'INTERNAL_ERROR',
-      `Failed to verify neon-bridge entry in ${mcpConfigPath}`,
+      `Failed to verify aistudio-bridge entry in ${mcpConfigPath}`,
     );
   }
   if (!fs.existsSync(skillDestPath) || fs.readFileSync(skillDestPath, 'utf8').trim().length === 0) {
-    throw new NeonBridgeError(
+    throw new AiStudioBridgeError(
       'INTERNAL_ERROR',
       `Failed to verify installed SKILL.md at ${skillDestPath}`,
     );
@@ -168,12 +168,12 @@ export function installNeonBridge(options: GlobalInstallOptions): GlobalInstallR
   };
 }
 
-export function uninstallNeonBridge(options?: {
+export function uninstallAiStudioBridge(options?: {
   geminiConfigDir?: string;
 }): GlobalUninstallResult {
   const geminiConfigDir = resolveGeminiConfigDir(options?.geminiConfigDir);
   const mcpConfigPath = path.join(geminiConfigDir, 'mcp_config.json');
-  const skillDestDir = path.join(geminiConfigDir, 'skills', 'neon-bridge');
+  const skillDestDir = path.join(geminiConfigDir, 'skills', 'aistudio-bridge');
 
   let removedServerEntry = false;
   let remainingServers: string[] = [];
@@ -183,10 +183,10 @@ export function uninstallNeonBridge(options?: {
     const servers = parsed['mcpServers'];
     if (servers && typeof servers === 'object' && !Array.isArray(servers)) {
       const record = { ...(servers as Record<string, unknown>) };
-      if ('neon-bridge' in record) {
-        delete record['neon-bridge'];
+      if ('aistudio-bridge' in record) {
+        delete record['aistudio-bridge'];
         removedServerEntry = true;
-        fs.copyFileSync(mcpConfigPath, `${mcpConfigPath}.neon-bridge.backup`);
+        fs.copyFileSync(mcpConfigPath, `${mcpConfigPath}.aistudio-bridge.backup`);
         const nextConfig = {
           ...parsed,
           mcpServers: record,

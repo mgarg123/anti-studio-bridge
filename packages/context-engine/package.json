@@ -1,5 +1,5 @@
 {
-  "name": "@neon-bridge/context-engine",
+  "name": "@aistudio-bridge/context-engine",
   "version": "0.1.0",
   "type": "module",
   "main": "./dist/index.js",
@@ -14,7 +14,7 @@
     "build": "tsc -b"
   },
   "dependencies": {
-    "@neon-bridge/shared": "*",
+    "@aistudio-bridge/shared": "*",
     "oxc-parser": "^0.161.0",
     "zod": "^4.6.7"
   }

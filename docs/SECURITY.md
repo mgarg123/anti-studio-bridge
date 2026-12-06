@@ -1,6 +1,6 @@
 # Security Architecture
 
-Neon Bridge is designed as a local-only developer tool with defense-in-depth across browser isolation, context filtering, logging, and patch application.
+AIStudio Bridge is designed as a local-only developer tool with defense-in-depth across browser isolation, context filtering, logging, and patch application.
 
 ## Threat Model & Controls
 
@@ -22,7 +22,7 @@ Neon Bridge is designed as a local-only developer tool with defense-in-depth acr
 
 5. **Safe Patch Application & Rollback**
    - Patches are never auto-applied from model output.
-   - `neon_apply_patch` requires explicit `approved: true`, validates hunk integrity and `git status` cleanliness (blocking overwrites of uncommitted local changes by default), creates a backup snapshot before touching files, and supports atomic rollback.
+   - `aistudio_apply_patch` requires explicit `approved: true`, validates hunk integrity and `git status` cleanliness (blocking overwrites of uncommitted local changes by default), creates a backup snapshot before touching files, and supports atomic rollback.
 
 6. **Log Redaction**
    - Pino writes exclusively to `stderr` (fd 2) and redacts keys (`password`, `token`, `cookie`, `cookies`, `authorization`, `apiKey`, `secret`) and bearer/API-key patterns in string logs.

@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
-import { NeonBridgeError, type NeonPaths } from '@neon-bridge/shared';
+import { AiStudioBridgeError, type AiStudioPaths } from '@aistudio-bridge/shared';
 import {
   SettingsStore,
   TaskArtifactStore,
@@ -12,10 +12,10 @@ import {
   buildAnalyticsReport,
   deleteTaskAndArtifacts,
   pruneOldTasks,
-} from '@neon-bridge/task-engine';
+} from '@aistudio-bridge/task-engine';
 
-function createTempPaths(repoRoot: string): { tmpDir: string; paths: NeonPaths } {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'neon-bridge-test-'));
+function createTempPaths(repoRoot: string): { tmpDir: string; paths: AiStudioPaths } {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aistudio-bridge-test-'));
   const configDir = path.join(repoRoot, 'config');
   const dataDir = path.join(tmpDir, 'data');
   return {
@@ -28,7 +28,7 @@ function createTempPaths(repoRoot: string): { tmpDir: string; paths: NeonPaths }
       resultsDir: path.join(dataDir, 'results'),
       patchesDir: path.join(dataDir, 'patches'),
       browserProfileDir: path.join(dataDir, 'browser-profile'),
-      databasePath: path.join(dataDir, 'neon-bridge.db'),
+      databasePath: path.join(dataDir, 'aistudio-bridge.db'),
     },
   };
 }
@@ -66,7 +66,7 @@ describe('task-engine', () => {
     const submitting = manager.beginSubmission(prepared.task.id);
     expect(submitting.status).toBe('SUBMITTING');
 
-    expect(() => manager.beginSubmission(prepared.task.id)).toThrowError(NeonBridgeError);
+    expect(() => manager.beginSubmission(prepared.task.id)).toThrowError(AiStudioBridgeError);
 
     manager.markGenerating(prepared.task.id, 'Model A');
     const completed = manager.completeTask(prepared.task.id, {
@@ -108,7 +108,7 @@ describe('task-engine', () => {
       taskDescription: 'Analyze database pooling',
       taskType: 'architecture_review',
     });
-    expect(() => manager.beginSubmission(duplicate.task.id, false)).toThrowError(NeonBridgeError);
+    expect(() => manager.beginSubmission(duplicate.task.id, false)).toThrowError(AiStudioBridgeError);
   });
 
   it('updates runtime settings and resolves built-in system instruction profiles', () => {
@@ -150,7 +150,7 @@ describe('task-engine', () => {
       instructions: 'Focus on strict TypeScript types and zero any.',
     });
     expect(settingsStore.getSystemProfile('ts-architect')?.instructions).toContain('zero any');
-    expect(() => settingsStore.deleteSystemProfile('code-reviewer')).toThrowError(NeonBridgeError);
+    expect(() => settingsStore.deleteSystemProfile('code-reviewer')).toThrowError(AiStudioBridgeError);
     expect(settingsStore.deleteSystemProfile('ts-architect')).toEqual({ deletedId: 'ts-architect' });
 
     // Custom preset CRUD + apply + built-in protection
@@ -166,7 +166,7 @@ describe('task-engine', () => {
     expect(applied.thinkingLevel).toBe('Extra High');
     expect(applied.tools.googleSearchGrounding).toBe(true);
     expect(applied.advanced.maxOutputTokens).toBe(16384);
-    expect(() => settingsStore.deletePreset('Balanced')).toThrowError(NeonBridgeError);
+    expect(() => settingsStore.deletePreset('Balanced')).toThrowError(AiStudioBridgeError);
     settingsStore.deletePreset('Deep Research');
     expect(settingsStore.getSettings().presetName).toBe('Custom');
   });
@@ -290,7 +290,7 @@ describe('task-engine', () => {
         ...loaded,
         contextManifestPath: path.resolve(paths.tasksDir, '../../package.json'),
       };
-      expect(() => artifacts.readContextManifest(escapedTask)).toThrowError(NeonBridgeError);
+      expect(() => artifacts.readContextManifest(escapedTask)).toThrowError(AiStudioBridgeError);
     } finally {
       store2.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });

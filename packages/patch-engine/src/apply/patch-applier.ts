@@ -1,11 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  NeonBridgeError,
+  AiStudioBridgeError,
   assertRealpathWithinBase,
   ensureDirExists,
   resolveSafeSubpath,
-} from '@neon-bridge/shared';
+} from '@aistudio-bridge/shared';
 import { parseUnifiedDiff } from '../parser/diff-parser.js';
 import {
   applyHunksInMemory,
@@ -55,11 +55,11 @@ export interface RollbackPatchResult {
 
 export function applyPatchSafely(options: ApplyPatchOptions): ApplyPatchResult {
   if (!options.approved) {
-    throw new NeonBridgeError(
+    throw new AiStudioBridgeError(
       'INVALID_INPUT',
       'Patch application requires explicit user authorization (approved=true).',
       {
-        remediation: 'Inspect the patch with neon_preview_patch and pass approved=true after user approval.',
+        remediation: 'Inspect the patch with aistudio_preview_patch and pass approved=true after user approval.',
       },
     );
   }
@@ -71,7 +71,7 @@ export function applyPatchSafely(options: ApplyPatchOptions): ApplyPatchResult {
   });
 
   if (!validation.valid) {
-    throw new NeonBridgeError(
+    throw new AiStudioBridgeError(
       'INVALID_INPUT',
       `Patch validation failed: ${validation.issues.map((i) => `${i.filePath}: ${i.message}`).join('; ')}`,
       {
@@ -95,7 +95,7 @@ export function applyPatchSafely(options: ApplyPatchOptions): ApplyPatchResult {
   for (const filePatch of parsed.files) {
     const absTarget = validation.resolvedTargets.get(filePatch.targetPath);
     if (!absTarget) {
-      throw new NeonBridgeError(
+      throw new AiStudioBridgeError(
         'INTERNAL_ERROR',
         `Missing resolved target path for ${filePatch.targetPath}`,
       );
@@ -167,7 +167,7 @@ export function applyPatchSafely(options: ApplyPatchOptions): ApplyPatchResult {
   } catch (err) {
     // Rollback partial writes immediately
     restoreFromBackupManifest(backupManifest);
-    throw new NeonBridgeError(
+    throw new AiStudioBridgeError(
       'INTERNAL_ERROR',
       `Failed while applying patch; rolled back partial changes: ${err instanceof Error ? err.message : String(err)}`,
       { cause: err },
@@ -193,7 +193,7 @@ export function rollbackPatch(
   const backupDir = resolveSafeSubpath(patchesDir, `${taskId}.backup`);
   const backupManifestPath = path.join(backupDir, 'backup-manifest.json');
   if (!fs.existsSync(backupManifestPath)) {
-    throw new NeonBridgeError(
+    throw new AiStudioBridgeError(
       'NOT_FOUND',
       `No backup manifest found for task ${taskId} at ${backupManifestPath}`,
     );

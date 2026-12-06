@@ -6,14 +6,14 @@ import {
   DefaultsConfigSchema,
   type DiscoveredModel,
   type DiscoveredRunSettings,
-  NeonBridgeError,
-  type NeonPaths,
+  AiStudioBridgeError,
+  type AiStudioPaths,
   ProfilesConfigSchema,
   type RunSettings,
   RunSettingsSchema,
   type SystemInstructionProfile,
   SystemInstructionProfileSchema,
-} from '@neon-bridge/shared';
+} from '@aistudio-bridge/shared';
 import type { TaskStore } from './sqlite.js';
 
 const RUNTIME_SETTINGS_KEY = 'run_settings';
@@ -43,7 +43,7 @@ export class SettingsStore {
   };
 
   constructor(
-    private readonly paths: NeonPaths,
+    private readonly paths: AiStudioPaths,
     private readonly taskStore: TaskStore,
   ) {
     this.defaults = this.loadDefaults();
@@ -87,10 +87,10 @@ export class SettingsStore {
     return {
       ...this.defaults,
       chromeExecutablePath:
-        process.env['NEON_CHROME_PATH'] ?? this.defaults.chromeExecutablePath,
+        process.env['AISTUDIO_CHROME_PATH'] ?? this.defaults.chromeExecutablePath,
       headless:
-        process.env['NEON_HEADLESS'] !== undefined
-          ? process.env['NEON_HEADLESS'] === 'true'
+        process.env['AISTUDIO_HEADLESS'] !== undefined
+          ? process.env['AISTUDIO_HEADLESS'] === 'true'
           : this.defaults.headless,
     };
   }
@@ -124,7 +124,7 @@ export class SettingsStore {
     if (patch.presetName && patch.presetName !== 'Custom') {
       const preset = this.listPresets().find((p) => p.name === patch.presetName);
       if (!preset) {
-        throw new NeonBridgeError('NOT_FOUND', `Unknown configuration preset: ${patch.presetName}`);
+        throw new AiStudioBridgeError('NOT_FOUND', `Unknown configuration preset: ${patch.presetName}`);
       }
       next = {
         ...next,
@@ -144,7 +144,7 @@ export class SettingsStore {
     if (next.systemProfileId) {
       const exists = this.listSystemProfiles().some((p) => p.id === next.systemProfileId);
       if (!exists) {
-        throw new NeonBridgeError(
+        throw new AiStudioBridgeError(
           'NOT_FOUND',
           `Unknown system instruction profile: ${next.systemProfileId}`,
         );
@@ -176,7 +176,7 @@ export class SettingsStore {
   }): SystemInstructionProfile {
     const profiles = this.listSystemProfiles();
     if (profiles.some((p) => p.id === input.id)) {
-      throw new NeonBridgeError(
+      throw new AiStudioBridgeError(
         'INVALID_INPUT',
         `System instruction profile "${input.id}" already exists.`,
       );
@@ -197,7 +197,7 @@ export class SettingsStore {
     const profiles = this.listSystemProfiles();
     const index = profiles.findIndex((p) => p.id === id);
     if (index === -1) {
-      throw new NeonBridgeError('NOT_FOUND', `System instruction profile not found: ${id}`);
+      throw new AiStudioBridgeError('NOT_FOUND', `System instruction profile not found: ${id}`);
     }
 
     const existing = profiles[index]!;
@@ -218,10 +218,10 @@ export class SettingsStore {
     const profiles = this.listSystemProfiles();
     const target = profiles.find((p) => p.id === id);
     if (!target) {
-      throw new NeonBridgeError('NOT_FOUND', `System instruction profile not found: ${id}`);
+      throw new AiStudioBridgeError('NOT_FOUND', `System instruction profile not found: ${id}`);
     }
     if (target.builtIn) {
-      throw new NeonBridgeError(
+      throw new AiStudioBridgeError(
         'INVALID_INPUT',
         `Cannot delete built-in system instruction profile "${id}". You may edit it or create a custom profile.`,
       );
@@ -258,7 +258,7 @@ export class SettingsStore {
     advanced?: RunSettings['advanced'];
   }): ConfigurationPreset {
     if (input.systemProfileId && !this.getSystemProfile(input.systemProfileId)) {
-      throw new NeonBridgeError(
+      throw new AiStudioBridgeError(
         'NOT_FOUND',
         `Unknown system instruction profile: ${input.systemProfileId}`,
       );
@@ -297,10 +297,10 @@ export class SettingsStore {
     const presets = this.listPresets();
     const target = presets.find((p) => p.name === name);
     if (!target) {
-      throw new NeonBridgeError('NOT_FOUND', `Configuration preset not found: ${name}`);
+      throw new AiStudioBridgeError('NOT_FOUND', `Configuration preset not found: ${name}`);
     }
     if (target.builtIn) {
-      throw new NeonBridgeError(
+      throw new AiStudioBridgeError(
         'INVALID_INPUT',
         `Cannot delete built-in preset "${name}". You may edit it or save a new custom preset.`,
       );
@@ -335,7 +335,7 @@ export class SettingsStore {
     const payload = {
       lastDiscoveredAt: new Date().toISOString(),
       discoveredModels: models,
-      notes: 'Populated dynamically from the visible Google AI Studio interface via neon_list_models.',
+      notes: 'Populated dynamically from the visible Google AI Studio interface via aistudio_list_models.',
     };
     fs.writeFileSync(modelsPath, JSON.stringify(payload, null, 2), 'utf8');
   }

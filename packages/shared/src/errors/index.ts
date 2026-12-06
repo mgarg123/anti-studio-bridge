@@ -16,7 +16,7 @@ export type ErrorCode =
   | 'TASK_CANCELLED'
   | 'INTERNAL_ERROR';
 
-export class NeonBridgeError extends Error {
+export class AiStudioBridgeError extends Error {
   public readonly code: ErrorCode;
   public readonly details?: Record<string, unknown>;
   public readonly remediation?: string;
@@ -31,7 +31,7 @@ export class NeonBridgeError extends Error {
     },
   ) {
     super(message, options?.cause !== undefined ? { cause: options.cause } : undefined);
-    this.name = 'NeonBridgeError';
+    this.name = 'AiStudioBridgeError';
     this.code = code;
     this.details = options?.details;
     this.remediation = options?.remediation;
@@ -48,12 +48,12 @@ export class NeonBridgeError extends Error {
   }
 }
 
-export function toNeonBridgeError(err: unknown, fallbackCode: ErrorCode = 'INTERNAL_ERROR'): NeonBridgeError {
-  if (err instanceof NeonBridgeError) {
+export function toAiStudioBridgeError(err: unknown, fallbackCode: ErrorCode = 'INTERNAL_ERROR'): AiStudioBridgeError {
+  if (err instanceof AiStudioBridgeError) {
     return err;
   }
   if (err instanceof Error) {
-    return new NeonBridgeError(fallbackCode, err.message, { cause: err });
+    return new AiStudioBridgeError(fallbackCode, err.message, { cause: err });
   }
-  return new NeonBridgeError(fallbackCode, String(err));
+  return new AiStudioBridgeError(fallbackCode, String(err));
 }

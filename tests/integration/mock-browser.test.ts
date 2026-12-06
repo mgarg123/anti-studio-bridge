@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright';
 import { describe, expect, it } from 'vitest';
-import { NeonBridgeError } from '@neon-bridge/shared';
+import { AiStudioBridgeError } from '@aistudio-bridge/shared';
 import {
   AiStudioClient,
   AiStudioModelManager,
@@ -11,7 +11,7 @@ import {
   AiStudioSettingsManager,
   BrowserSessionManager,
   resolveChromeExecutable,
-} from '@neon-bridge/browser';
+} from '@aistudio-bridge/browser';
 
 const fixturePath = path.resolve(process.cwd(), 'tests/fixtures/mock-aistudio.html');
 const executablePath = resolveChromeExecutable() ?? undefined;
@@ -53,12 +53,12 @@ describe('browser automation against mock AI Studio fixture', () => {
       // Unsupported thinking level must fail explicitly without silent fallback
       await expect(
         settingsManager.applyThinkingLevel(page, 'Extra High'),
-      ).rejects.toThrowError(NeonBridgeError);
+      ).rejects.toThrowError(AiStudioBridgeError);
 
       // Unsupported advanced setting (temperature) must fail explicitly without silent fallback
       await expect(
         settingsManager.applyAdvancedSettings(page, { temperature: 0.5 }),
-      ).rejects.toThrowError(NeonBridgeError);
+      ).rejects.toThrowError(AiStudioBridgeError);
 
       const client = new AiStudioClient({ profileDir: '/tmp/unused' });
       let generatingObserved = false;
@@ -66,7 +66,7 @@ describe('browser automation against mock AI Studio fixture', () => {
         page,
         {
           taskId: 'task_mock_1',
-          promptText: 'Hello mock Neon',
+          promptText: 'Hello mock AIStudio',
           requestedModel: 'Model Beta',
           thinkingLevel: 'High',
           systemInstructions: 'Be concise.',
@@ -90,7 +90,7 @@ describe('browser automation against mock AI Studio fixture', () => {
       expect(result.appliedSettings.advancedApplied.mediaResolution).toBe('Low');
       expect(result.appliedSettings.advancedApplied.maxOutputTokens).toBe(8192);
       expect(result.thinkingText).toContain('Thinking at High for Model Beta');
-      expect(result.responseText).toContain('Mock response from Model Beta (sys=yes): Hello mock Neon');
+      expect(result.responseText).toContain('Mock response from Model Beta (sys=yes): Hello mock AIStudio');
     } finally {
       await browser.close();
     }
@@ -142,14 +142,14 @@ describe('browser automation against mock AI Studio fixture', () => {
           signal: controller.signal,
           timeoutMs: 5000,
         }),
-      ).rejects.toThrowError(NeonBridgeError);
+      ).rejects.toThrowError(AiStudioBridgeError);
     } finally {
       await browser.close();
     }
   }, 20_000);
 
   it('rejects launching a persistent Chrome profile locked by a live SingletonLock PID', async () => {
-    const tmpProfile = fs.mkdtempSync(path.join(os.tmpdir(), 'neon-lock-test-'));
+    const tmpProfile = fs.mkdtempSync(path.join(os.tmpdir(), 'aistudio-lock-test-'));
     try {
       fs.symlinkSync(`${os.hostname()}-999999`, path.join(tmpProfile, 'SingletonLock'));
       // Fake lock for another live PID (parent pid or pid 1 is alive, while 999999 would not be unless unlucky; use process.ppid)

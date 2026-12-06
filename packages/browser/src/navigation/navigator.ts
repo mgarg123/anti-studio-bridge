@@ -3,9 +3,9 @@ import {
   AI_STUDIO_PLAYGROUND_URL,
   type BrowserAuthState,
   type BrowserPageState,
-  NeonBridgeError,
+  AiStudioBridgeError,
   createLogger,
-} from '@neon-bridge/shared';
+} from '@aistudio-bridge/shared';
 import {
   AI_STUDIO_SELECTORS,
   collectDomDiagnostics,
@@ -37,25 +37,25 @@ export class AiStudioNavigator {
 
     const status = await this.inspectState(page);
     if (status.authState === 'login_required') {
-      throw new NeonBridgeError(
+      throw new AiStudioBridgeError(
         'AUTH_REQUIRED',
         'Google AI Studio requires manual sign-in.',
         {
           details: { url: status.url },
           remediation:
-            'Sign in manually in the open Neon Bridge Chrome window, then retry your command.',
+            'Sign in manually in the open AIStudio Bridge Chrome window, then retry your command.',
         },
       );
     }
 
     if (status.authState === 'challenge_required') {
-      throw new NeonBridgeError(
+      throw new AiStudioBridgeError(
         'CHALLENGE_REQUIRED',
         'Google security verification / CAPTCHA detected. Manual user completion is required.',
         {
           details: { url: status.url },
           remediation:
-            'Complete the verification manually in the open Chrome window. Neon Bridge will never bypass security checks.',
+            'Complete the verification manually in the open Chrome window. AIStudio Bridge will never bypass security checks.',
         },
       );
     }

@@ -1,13 +1,13 @@
 import { ResourceTemplate, type McpServer } from '@modelcontextprotocol/server';
-import { buildAnalyticsReport, getArtifactDirectoryDiskSummary } from '@neon-bridge/task-engine';
-import type { NeonRuntimeContext } from '../tools/tool-helpers.js';
+import { buildAnalyticsReport, getArtifactDirectoryDiskSummary } from '@aistudio-bridge/task-engine';
+import type { AiStudioRuntimeContext } from '../tools/tool-helpers.js';
 
-export function registerNeonResources(server: McpServer, ctx: NeonRuntimeContext): void {
+export function registerAiStudioResources(server: McpServer, ctx: AiStudioRuntimeContext): void {
   server.registerResource(
     'analytics-summary',
-    'neon://analytics/summary',
+    'aistudio://analytics/summary',
     {
-      title: 'Neon Bridge Analytics Summary',
+      title: 'AIStudio Bridge Analytics Summary',
       description: 'Local task usage telemetry, error breakdown, and estimated quota savings.',
       mimeType: 'application/json',
     },
@@ -28,9 +28,9 @@ export function registerNeonResources(server: McpServer, ctx: NeonRuntimeContext
 
   server.registerResource(
     'task-response',
-    new ResourceTemplate('neon://tasks/{taskId}/response', { list: undefined }),
+    new ResourceTemplate('aistudio://tasks/{taskId}/response', { list: undefined }),
     {
-      title: 'Neon Task Full Response',
+      title: 'AIStudio Task Full Response',
       description: 'Full markdown response produced by the selected AI Studio model.',
       mimeType: 'text/markdown',
     },
@@ -52,9 +52,9 @@ export function registerNeonResources(server: McpServer, ctx: NeonRuntimeContext
 
   server.registerResource(
     'task-patch',
-    new ResourceTemplate('neon://tasks/{taskId}/patch', { list: undefined }),
+    new ResourceTemplate('aistudio://tasks/{taskId}/patch', { list: undefined }),
     {
-      title: 'Neon Task Patch',
+      title: 'AIStudio Task Patch',
       description: 'Unified diff patch extracted from the AI Studio response.',
       mimeType: 'text/x-diff',
     },
@@ -76,9 +76,9 @@ export function registerNeonResources(server: McpServer, ctx: NeonRuntimeContext
 
   server.registerResource(
     'task-manifest',
-    new ResourceTemplate('neon://tasks/{taskId}/manifest', { list: undefined }),
+    new ResourceTemplate('aistudio://tasks/{taskId}/manifest', { list: undefined }),
     {
-      title: 'Neon Task Context Manifest',
+      title: 'AIStudio Task Context Manifest',
       description: 'JSON manifest of files, line counts, and estimated tokens prepared for the task.',
       mimeType: 'application/json',
     },

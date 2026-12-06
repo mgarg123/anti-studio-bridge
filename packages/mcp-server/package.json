@@ -1,11 +1,11 @@
 {
-  "name": "@neon-bridge/mcp-server",
+  "name": "@aistudio-bridge/mcp-server",
   "version": "0.1.0",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "bin": {
-    "neon-bridge-mcp": "./dist/index.js"
+    "aistudio-bridge-mcp": "./dist/index.js"
   },
   "exports": {
     ".": {
@@ -18,10 +18,10 @@
   },
   "dependencies": {
     "@modelcontextprotocol/server": "^2.4.0",
-    "@neon-bridge/browser": "*",
-    "@neon-bridge/patch-engine": "*",
-    "@neon-bridge/shared": "*",
-    "@neon-bridge/task-engine": "*",
+    "@aistudio-bridge/browser": "*",
+    "@aistudio-bridge/patch-engine": "*",
+    "@aistudio-bridge/shared": "*",
+    "@aistudio-bridge/task-engine": "*",
     "zod": "^4.6.7"
   }
 }

@@ -1,18 +1,18 @@
 import type { McpServer } from '@modelcontextprotocol/server';
-import { AnalyticsInputSchema, PruneTasksInputSchema } from '@neon-bridge/shared';
+import { AnalyticsInputSchema, PruneTasksInputSchema } from '@aistudio-bridge/shared';
 import {
   buildAnalyticsReport,
   deleteTaskAndArtifacts,
   getArtifactDirectoryDiskSummary,
   pruneOldTasks,
-} from '@neon-bridge/task-engine';
-import { type NeonRuntimeContext, errorResult, jsonTextResult } from './tool-helpers.js';
+} from '@aistudio-bridge/task-engine';
+import { type AiStudioRuntimeContext, errorResult, jsonTextResult } from './tool-helpers.js';
 
-export function registerAnalyticsTools(server: McpServer, ctx: NeonRuntimeContext): void {
+export function registerAnalyticsTools(server: McpServer, ctx: AiStudioRuntimeContext): void {
   server.registerTool(
-    'neon_analytics',
+    'aistudio_analytics',
     {
-      title: 'Neon Bridge Usage & Quota Analytics',
+      title: 'AIStudio Bridge Usage & Quota Analytics',
       description:
         'Retrieve local SQLite telemetry: task counts, model usage, error rates, and estimated Antigravity quota savings.',
       inputSchema: AnalyticsInputSchema,
@@ -29,9 +29,9 @@ export function registerAnalyticsTools(server: McpServer, ctx: NeonRuntimeContex
   );
 
   server.registerTool(
-    'neon_prune_tasks',
+    'aistudio_prune_tasks',
     {
-      title: 'Delete or Prune Neon Tasks',
+      title: 'Delete or Prune AIStudio Tasks',
       description:
         'Delete a single task by ID or prune old completed/failed tasks and their artifacts (dry_run=true by default).',
       inputSchema: PruneTasksInputSchema,

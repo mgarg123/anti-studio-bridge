@@ -10,11 +10,11 @@ import {
   previewPatch,
   rollbackPatch,
   runPostPatchVerification,
-} from '@neon-bridge/patch-engine';
-import { NeonBridgeError } from '@neon-bridge/shared';
+} from '@aistudio-bridge/patch-engine';
+import { AiStudioBridgeError } from '@aistudio-bridge/shared';
 
 function initTempGitRepo(): { repoDir: string; patchesDir: string } {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neon-patch-test-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aistudio-patch-test-'));
   const repoDir = path.join(root, 'repo');
   const patchesDir = path.join(root, 'patches');
   fs.mkdirSync(path.join(repoDir, 'src'), { recursive: true });
@@ -87,7 +87,7 @@ describe('patch-engine', () => {
         patchesDir,
         approved: false,
       }),
-    ).toThrowError(NeonBridgeError);
+    ).toThrowError(AiStudioBridgeError);
 
     // Apply with approval
     const applied = applyPatchSafely({
@@ -180,9 +180,9 @@ describe('patch-engine', () => {
         patchesDir,
         approved: true,
       }),
-    ).toThrowError(NeonBridgeError);
+    ).toThrowError(AiStudioBridgeError);
 
-    expect(() => parseUnifiedDiff('')).toThrowError(NeonBridgeError);
+    expect(() => parseUnifiedDiff('')).toThrowError(AiStudioBridgeError);
   });
 
   it('rejects symlink escapes and parses multi-file blank-line-separated and unfenced diffs', () => {
@@ -213,7 +213,7 @@ describe('patch-engine', () => {
         patchesDir,
         approved: true,
       }),
-    ).toThrowError(NeonBridgeError);
+    ).toThrowError(AiStudioBridgeError);
     expect(fs.readFileSync(outsideFile, 'utf8')).toBe('original outside\n');
 
     // Multi-file diff with blank line separator + unfenced trailing prose
@@ -274,6 +274,6 @@ describe('patch-engine', () => {
         repositoryRoot: repoDir,
         npmScript: 'test; rm -rf /',
       }),
-    ).rejects.toThrowError(NeonBridgeError);
+    ).rejects.toThrowError(AiStudioBridgeError);
   });
 });

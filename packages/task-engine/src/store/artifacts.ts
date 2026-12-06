@@ -1,17 +1,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { extractUnifiedDiffFromResponse } from '@neon-bridge/patch-engine';
+import { extractUnifiedDiffFromResponse } from '@aistudio-bridge/patch-engine';
 import {
   type ContextManifest,
   type GenerationResult,
-  NeonBridgeError,
-  type NeonPaths,
+  AiStudioBridgeError,
+  type AiStudioPaths,
   type TaskRecord,
   assertRealpathWithinBase,
   atomicWriteFileSync,
   ensureDirExists,
   resolveSafeSubpath,
-} from '@neon-bridge/shared';
+} from '@aistudio-bridge/shared';
 
 export interface PreparedTaskArtifactPaths {
   taskDir: string;
@@ -22,7 +22,7 @@ export interface PreparedTaskArtifactPaths {
 }
 
 export class TaskArtifactStore {
-  constructor(private readonly paths: NeonPaths) {
+  constructor(private readonly paths: AiStudioPaths) {
     ensureDirExists(this.paths.tasksDir);
     ensureDirExists(this.paths.resultsDir);
     ensureDirExists(this.paths.patchesDir);
@@ -30,7 +30,7 @@ export class TaskArtifactStore {
 
   public getTaskDir(taskId: string): string {
     if (!/^[a-zA-Z0-9_-]+$/.test(taskId)) {
-      throw new NeonBridgeError('INVALID_INPUT', `Invalid task ID format: ${taskId}`);
+      throw new AiStudioBridgeError('INVALID_INPUT', `Invalid task ID format: ${taskId}`);
     }
     return resolveSafeSubpath(this.paths.tasksDir, taskId);
   }
@@ -70,7 +70,7 @@ export class TaskArtifactStore {
 
   public readPrompt(task: TaskRecord): string {
     if (!fs.existsSync(task.promptPath)) {
-      throw new NeonBridgeError('NOT_FOUND', `Prompt file missing for task ${task.id}`);
+      throw new AiStudioBridgeError('NOT_FOUND', `Prompt file missing for task ${task.id}`);
     }
     return fs.readFileSync(task.promptPath, 'utf8');
   }
@@ -96,7 +96,7 @@ export class TaskArtifactStore {
     const taskDir = this.getTaskDir(task.id);
     ensureDirExists(taskDir);
 
-    const responsePath = path.join(taskDir, 'neon-response.md');
+    const responsePath = path.join(taskDir, 'aistudio-response.md');
     const metadataPath = path.join(taskDir, 'metadata.json');
 
     const responseContent = result.thinkingText
@@ -142,7 +142,7 @@ export class TaskArtifactStore {
 
     // Fallback: extract from stored response if available
     const taskDir = this.getTaskDir(task.id);
-    const responsePath = task.resultPath ?? path.join(taskDir, 'neon-response.md');
+    const responsePath = task.resultPath ?? path.join(taskDir, 'aistudio-response.md');
     if (fs.existsSync(responsePath)) {
       const responseText = fs.readFileSync(responsePath, 'utf8');
       const extracted = extractUnifiedDiffFromResponse(responseText);
@@ -152,7 +152,7 @@ export class TaskArtifactStore {
       }
     }
 
-    throw new NeonBridgeError(
+    throw new AiStudioBridgeError(
       'NOT_FOUND',
       `No unified diff patch found for task ${task.id}.`,
     );
@@ -167,9 +167,9 @@ export class TaskArtifactStore {
     metadata: Record<string, unknown> | null;
   } {
     const taskDir = this.getTaskDir(task.id);
-    const responsePath = task.resultPath ?? path.join(taskDir, 'neon-response.md');
+    const responsePath = task.resultPath ?? path.join(taskDir, 'aistudio-response.md');
     if (!fs.existsSync(responsePath)) {
-      throw new NeonBridgeError('NOT_FOUND', `Result not yet available for task ${task.id}`);
+      throw new AiStudioBridgeError('NOT_FOUND', `Result not yet available for task ${task.id}`);
     }
 
     const fullText = fs.readFileSync(responsePath, 'utf8');

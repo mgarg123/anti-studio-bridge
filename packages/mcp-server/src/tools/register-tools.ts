@@ -4,11 +4,11 @@ import { registerBrowserTools } from './browser-tools.js';
 import { registerConfigTools } from './config-tools.js';
 import { registerPatchTools } from './patch-tools.js';
 import { registerTaskTools } from './task-tools.js';
-import type { NeonRuntimeContext } from './tool-helpers.js';
+import type { AiStudioRuntimeContext } from './tool-helpers.js';
 
-export type { NeonRuntimeContext } from './tool-helpers.js';
+export type { AiStudioRuntimeContext } from './tool-helpers.js';
 
-export function registerNeonTools(server: McpServer, ctx: NeonRuntimeContext): void {
+export function registerAiStudioTools(server: McpServer, ctx: AiStudioRuntimeContext): void {
   registerBrowserTools(server, ctx);
   registerConfigTools(server, ctx);
   registerTaskTools(server, ctx);

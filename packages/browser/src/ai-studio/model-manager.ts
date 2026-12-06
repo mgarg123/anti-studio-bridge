@@ -1,9 +1,9 @@
 import type { Page } from 'playwright';
 import {
   type DiscoveredModel,
-  NeonBridgeError,
+  AiStudioBridgeError,
   createLogger,
-} from '@neon-bridge/shared';
+} from '@aistudio-bridge/shared';
 import {
   AI_STUDIO_SELECTORS,
   buildSelectorDriftError,
@@ -124,7 +124,7 @@ export class AiStudioModelManager {
 
     if (!match) {
       await this.closeModelPicker(page, trigger, current);
-      throw new NeonBridgeError(
+      throw new AiStudioBridgeError(
         'MODEL_NOT_FOUND',
         `Model "${requestedModel}" was not found in the visible AI Studio interface.`,
         {
@@ -134,7 +134,7 @@ export class AiStudioModelManager {
               m.identifier ? `${m.name} (${m.identifier})` : m.name,
             ),
           },
-          remediation: 'Run neon_list_models to inspect currently available models and choose an exact name.',
+          remediation: 'Run aistudio_list_models to inspect currently available models and choose an exact name.',
         },
       );
     }
@@ -142,7 +142,7 @@ export class AiStudioModelManager {
     const clicked = await this.clickModelOption(page, match);
     if (!clicked) {
       await this.closeModelPicker(page, trigger, current);
-      throw new NeonBridgeError(
+      throw new AiStudioBridgeError(
         'SELECTOR_DRIFT',
         `Found model "${match.name}" in list, but could not click its option element.`,
       );

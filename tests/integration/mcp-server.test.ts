@@ -5,18 +5,18 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 describe('MCP stdio server smoke test', () => {
-  it('starts over stdio, handles initialize, lists neon_* tools, and runs neon_prepare_task', async () => {
+  it('starts over stdio, handles initialize, lists aistudio_* tools, and runs aistudio_prepare_task', async () => {
     const serverEntry = path.resolve(process.cwd(), 'packages/mcp-server/dist/index.js');
     expect(fs.existsSync(serverEntry)).toBe(true);
 
-    const tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'neon-mcp-test-'));
+    const tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aistudio-mcp-test-'));
 
     const child = spawn(process.execPath, [serverEntry], {
       env: {
         ...process.env,
-        NEON_BRIDGE_HOME: process.cwd(),
-        NEON_DATA_DIR: tmpDataDir,
-        NEON_LOG_LEVEL: 'error',
+        AISTUDIO_BRIDGE_HOME: process.cwd(),
+        AISTUDIO_DATA_DIR: tmpDataDir,
+        AISTUDIO_LOG_LEVEL: 'error',
       },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
@@ -62,31 +62,31 @@ describe('MCP stdio server smoke test', () => {
         result?: { tools?: Array<{ name: string }> };
       };
       const toolNames = (toolsResp.result?.tools ?? []).map((t) => t.name);
-      expect(toolNames).toContain('neon_status');
-      expect(toolNames).toContain('neon_list_models');
-      expect(toolNames).toContain('neon_discover_settings');
-      expect(toolNames).toContain('neon_manage_profiles');
-      expect(toolNames).toContain('neon_manage_presets');
-      expect(toolNames).toContain('neon_route_task');
-      expect(toolNames).toContain('neon_plan_task');
-      expect(toolNames).toContain('neon_prepare_task');
-      expect(toolNames).toContain('neon_inspect_context');
-      expect(toolNames).toContain('neon_submit_task');
-      expect(toolNames).toContain('neon_cancel_task');
-      expect(toolNames).toContain('neon_preview_patch');
-      expect(toolNames).toContain('neon_apply_patch');
-      expect(toolNames).toContain('neon_rollback_patch');
-      expect(toolNames).toContain('neon_verify_patch');
-      expect(toolNames).toContain('neon_analytics');
-      expect(toolNames).toContain('neon_prune_tasks');
+      expect(toolNames).toContain('aistudio_status');
+      expect(toolNames).toContain('aistudio_list_models');
+      expect(toolNames).toContain('aistudio_discover_settings');
+      expect(toolNames).toContain('aistudio_manage_profiles');
+      expect(toolNames).toContain('aistudio_manage_presets');
+      expect(toolNames).toContain('aistudio_route_task');
+      expect(toolNames).toContain('aistudio_plan_task');
+      expect(toolNames).toContain('aistudio_prepare_task');
+      expect(toolNames).toContain('aistudio_inspect_context');
+      expect(toolNames).toContain('aistudio_submit_task');
+      expect(toolNames).toContain('aistudio_cancel_task');
+      expect(toolNames).toContain('aistudio_preview_patch');
+      expect(toolNames).toContain('aistudio_apply_patch');
+      expect(toolNames).toContain('aistudio_rollback_patch');
+      expect(toolNames).toContain('aistudio_verify_patch');
+      expect(toolNames).toContain('aistudio_analytics');
+      expect(toolNames).toContain('aistudio_prune_tasks');
 
-      // Test neon_manage_profiles create + list
+      // Test aistudio_manage_profiles create + list
       send({
         jsonrpc: '2.0',
         id: 21,
         method: 'tools/call',
         params: {
-          name: 'neon_manage_profiles',
+          name: 'aistudio_manage_profiles',
           arguments: {
             action: 'create',
             id: 'custom-qa',
@@ -107,7 +107,7 @@ describe('MCP stdio server smoke test', () => {
         id: 3,
         method: 'tools/call',
         params: {
-          name: 'neon_prepare_task',
+          name: 'aistudio_prepare_task',
           arguments: {
             task_description: 'Review shared path traversal and redaction helpers',
             task_type: 'security_review',
@@ -137,7 +137,7 @@ describe('MCP stdio server smoke test', () => {
         id: 4,
         method: 'tools/call',
         params: {
-          name: 'neon_inspect_context',
+          name: 'aistudio_inspect_context',
           arguments: {
             task_id: body.task_id,
             include_prompt_preview: true,
@@ -154,13 +154,13 @@ describe('MCP stdio server smoke test', () => {
       };
       expect(inspectBody.promptPreview).toContain('Selected Repository Context');
 
-      // Cancel the READY task cleanly via neon_cancel_task
+      // Cancel the READY task cleanly via aistudio_cancel_task
       send({
         jsonrpc: '2.0',
         id: 5,
         method: 'tools/call',
         params: {
-          name: 'neon_cancel_task',
+          name: 'aistudio_cancel_task',
           arguments: { task_id: body.task_id },
         },
       });
@@ -176,13 +176,13 @@ describe('MCP stdio server smoke test', () => {
       expect(cancelBody.cancelled).toBe(true);
       expect(cancelBody.status).toBe('CANCELLED');
 
-      // Test neon_route_task
+      // Test aistudio_route_task
       send({
         jsonrpc: '2.0',
         id: 6,
         method: 'tools/call',
         params: {
-          name: 'neon_route_task',
+          name: 'aistudio_route_task',
           arguments: {
             task_description: 'Audit security boundaries',
             task_type: 'security_review',
@@ -208,14 +208,14 @@ describe('MCP stdio server smoke test', () => {
         result?: { resources?: Array<{ uri: string }> };
       };
       expect((resList.result?.resources ?? []).map((r) => r.uri)).toContain(
-        'neon://analytics/summary',
+        'aistudio://analytics/summary',
       );
 
       send({
         jsonrpc: '2.0',
         id: 8,
         method: 'resources/read',
-        params: { uri: 'neon://analytics/summary' },
+        params: { uri: 'aistudio://analytics/summary' },
       });
       await waitFor(() => responses.some((r) => r['id'] === 8));
       const resRead = responses.find((r) => r['id'] === 8) as {

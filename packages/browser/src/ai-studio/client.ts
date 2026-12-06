@@ -6,11 +6,11 @@ import {
   type DiscoveredModel,
   type DiscoveredRunSettings,
   type GenerationResult,
-  NeonBridgeError,
+  AiStudioBridgeError,
   type ThinkingLevel,
   type ToolToggles,
   createLogger,
-} from '@neon-bridge/shared';
+} from '@aistudio-bridge/shared';
 import { ResponseExtractor } from '../extraction/response-extractor.js';
 import { AiStudioNavigator } from '../navigation/navigator.js';
 import { BrowserSessionManager, type BrowserSessionOptions } from '../session/profile-manager.js';
@@ -82,7 +82,7 @@ export class AiStudioClient {
     signal?: AbortSignal,
   ): Promise<T> {
     if (signal?.aborted) {
-      throw new NeonBridgeError('TASK_CANCELLED', 'Task was cancelled before acquiring browser lock.');
+      throw new AiStudioBridgeError('TASK_CANCELLED', 'Task was cancelled before acquiring browser lock.');
     }
 
     let release!: () => void;
@@ -97,7 +97,7 @@ export class AiStudioClient {
         await new Promise<void>((resolve, reject) => {
           const onAbort = () => {
             reject(
-              new NeonBridgeError('TASK_CANCELLED', 'Task was cancelled while waiting for browser lock.'),
+              new AiStudioBridgeError('TASK_CANCELLED', 'Task was cancelled while waiting for browser lock.'),
             );
           };
           signal.addEventListener('abort', onAbort, { once: true });
@@ -117,7 +117,7 @@ export class AiStudioClient {
       }
 
       if (signal?.aborted) {
-        throw new NeonBridgeError('TASK_CANCELLED', 'Task was cancelled before starting operation.');
+        throw new AiStudioBridgeError('TASK_CANCELLED', 'Task was cancelled before starting operation.');
       }
 
       acquired = true;
@@ -304,7 +304,7 @@ export class AiStudioClient {
     onGenerationStarted?: (selectedModel: string | null) => void,
   ): Promise<GenerationResult> {
     if (request.signal?.aborted) {
-      throw new NeonBridgeError('TASK_CANCELLED', 'Task was cancelled before starting.');
+      throw new AiStudioBridgeError('TASK_CANCELLED', 'Task was cancelled before starting.');
     }
 
     return this.withBrowserLock(
@@ -328,7 +328,7 @@ export class AiStudioClient {
     onGenerationStarted?: (selectedModel: string | null) => void,
   ): Promise<GenerationResult> {
     if (request.signal?.aborted) {
-      throw new NeonBridgeError('TASK_CANCELLED', 'Task was cancelled before execution.');
+      throw new AiStudioBridgeError('TASK_CANCELLED', 'Task was cancelled before execution.');
     }
 
     let selectedModel: string | null = await this.modelManager.getSelectedModel(page);

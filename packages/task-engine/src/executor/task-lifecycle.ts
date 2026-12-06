@@ -1,14 +1,14 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { ContextEngine } from '@neon-bridge/context-engine';
+import { ContextEngine } from '@aistudio-bridge/context-engine';
 import {
   type ContextManifest,
   type GenerationResult,
-  NeonBridgeError,
+  AiStudioBridgeError,
   type TaskError,
   type TaskRecord,
   type TaskType,
-} from '@neon-bridge/shared';
+} from '@aistudio-bridge/shared';
 import type { TaskArtifactStore } from '../store/artifacts.js';
 import type { SettingsStore } from '../store/settings-store.js';
 import type { TaskStore } from '../store/sqlite.js';
@@ -161,14 +161,14 @@ export class TaskManager {
     const task = this.taskStore.getTaskOrThrow(taskId);
 
     if (task.status === 'SUBMITTING' || task.status === 'GENERATING') {
-      throw new NeonBridgeError(
+      throw new AiStudioBridgeError(
         'DUPLICATE_SUBMISSION',
         `Task ${taskId} is already in progress (${task.status})`,
       );
     }
 
     if (task.status === 'COMPLETED' && !forceResubmit) {
-      throw new NeonBridgeError(
+      throw new AiStudioBridgeError(
         'DUPLICATE_SUBMISSION',
         `Task ${taskId} is already COMPLETED. Pass force_resubmit=true or prepare a new task.`,
       );
@@ -177,7 +177,7 @@ export class TaskManager {
     if (!forceResubmit && task.submissionHash) {
       const prior = this.taskStore.findCompletedBySubmissionHash(task.submissionHash);
       if (prior && prior.id !== task.id) {
-        throw new NeonBridgeError(
+        throw new AiStudioBridgeError(
           'DUPLICATE_SUBMISSION',
           `An identical task (${prior.id}) has already completed. Pass force_resubmit=true to run anyway.`,
           { details: { existingTaskId: prior.id } },

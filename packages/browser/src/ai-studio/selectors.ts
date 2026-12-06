@@ -1,5 +1,5 @@
 import type { Locator, Page } from 'playwright';
-import { NeonBridgeError } from '@neon-bridge/shared';
+import { AiStudioBridgeError } from '@aistudio-bridge/shared';
 
 export interface DomDiagnostics {
   url: string;
@@ -250,9 +250,9 @@ export async function buildSelectorDriftError(
   page: Page,
   what: string,
   triedSelectors: readonly string[],
-): Promise<NeonBridgeError> {
+): Promise<AiStudioBridgeError> {
   const diagnostics = await collectDomDiagnostics(page);
-  return new NeonBridgeError(
+  return new AiStudioBridgeError(
     'SELECTOR_DRIFT',
     `Could not locate ${what} in Google AI Studio UI`,
     {

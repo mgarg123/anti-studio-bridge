@@ -1,15 +1,15 @@
-import { toNeonBridgeError, type NeonPaths } from '@neon-bridge/shared';
-import type { AiStudioClient } from '@neon-bridge/browser';
+import { toAiStudioBridgeError, type AiStudioPaths } from '@aistudio-bridge/shared';
+import type { AiStudioClient } from '@aistudio-bridge/browser';
 import type {
   SettingsStore,
   TaskArtifactStore,
   TaskExecutionQueue,
   TaskManager,
   TaskStore,
-} from '@neon-bridge/task-engine';
+} from '@aistudio-bridge/task-engine';
 
-export interface NeonRuntimeContext {
-  paths: NeonPaths;
+export interface AiStudioRuntimeContext {
+  paths: AiStudioPaths;
   taskStore: TaskStore;
   artifactStore: TaskArtifactStore;
   settingsStore: SettingsStore;
@@ -25,7 +25,7 @@ export function jsonTextResult(data: unknown) {
 }
 
 export function errorResult(err: unknown) {
-  const bridgeErr = toNeonBridgeError(err);
+  const bridgeErr = toAiStudioBridgeError(err);
   return {
     isError: true,
     content: [

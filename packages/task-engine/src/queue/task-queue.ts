@@ -1,4 +1,4 @@
-import { NeonBridgeError } from '@neon-bridge/shared';
+import { AiStudioBridgeError } from '@aistudio-bridge/shared';
 
 export type QueuePriority = 'high' | 'normal' | 'low';
 
@@ -34,7 +34,7 @@ export class TaskExecutionQueue {
     priority: QueuePriority = 'normal',
   ): { promise: Promise<T>; position: number; controller: AbortController } {
     if (this.active?.taskId === taskId || this.pending.some((item) => item.taskId === taskId)) {
-      throw new NeonBridgeError(
+      throw new AiStudioBridgeError(
         'DUPLICATE_SUBMISSION',
         `Task ${taskId} is already queued or running.`,
       );
@@ -75,7 +75,7 @@ export class TaskExecutionQueue {
       const [removed] = this.pending.splice(queuedIdx, 1);
       removed?.controller.abort();
       removed?.reject(
-        new NeonBridgeError('TASK_CANCELLED', `Queued task ${taskId} was cancelled before execution.`),
+        new AiStudioBridgeError('TASK_CANCELLED', `Queued task ${taskId} was cancelled before execution.`),
       );
       return 'cancelled_queued';
     }
@@ -95,7 +95,7 @@ export class TaskExecutionQueue {
       const removed = this.pending.shift();
       if (removed) {
         removed.controller.abort();
-        removed.reject(new NeonBridgeError('TASK_CANCELLED', `${reason}: ${removed.taskId}`));
+        removed.reject(new AiStudioBridgeError('TASK_CANCELLED', `${reason}: ${removed.taskId}`));
         affected.push(removed.taskId);
       }
     }

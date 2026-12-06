@@ -1,4 +1,4 @@
-import { NeonBridgeError } from '@neon-bridge/shared';
+import { AiStudioBridgeError } from '@aistudio-bridge/shared';
 
 export interface DiffHunkLine {
   type: 'context' | 'add' | 'delete';
@@ -129,7 +129,7 @@ export function extractUnifiedDiffFromResponse(responseText: string): string | n
 export function parseUnifiedDiff(patchText: string): ParsedPatch {
   const normalized = patchText.replace(/\r\n/g, '\n').trim();
   if (!normalized) {
-    throw new NeonBridgeError('INVALID_INPUT', 'Patch content is empty.');
+    throw new AiStudioBridgeError('INVALID_INPUT', 'Patch content is empty.');
   }
 
   const lines = normalized.split('\n');
@@ -162,7 +162,7 @@ export function parseUnifiedDiff(patchText: string): ParsedPatch {
     const oldLine = lines[i];
     const newLine = lines[i + 1];
     if (!oldLine?.startsWith('--- ') || !newLine?.startsWith('+++ ')) {
-      throw new NeonBridgeError(
+      throw new AiStudioBridgeError(
         'INVALID_INPUT',
         `Malformed unified diff header near line ${i + 1}: expected '---' followed by '+++'`,
       );
@@ -189,7 +189,7 @@ export function parseUnifiedDiff(patchText: string): ParsedPatch {
           i += 1;
           continue;
         }
-        throw new NeonBridgeError(
+        throw new AiStudioBridgeError(
           'INVALID_INPUT',
           `Unexpected line outside hunk in diff for ${targetPath} at line ${i + 1}: ${current}`,
         );
@@ -197,7 +197,7 @@ export function parseUnifiedDiff(patchText: string): ParsedPatch {
 
       const match = HUNK_HEADER_RE.exec(current);
       if (!match) {
-        throw new NeonBridgeError(
+        throw new AiStudioBridgeError(
           'INVALID_INPUT',
           `Invalid hunk header in ${targetPath} at line ${i + 1}: ${current}`,
         );
@@ -263,7 +263,7 @@ export function parseUnifiedDiff(patchText: string): ParsedPatch {
     }
 
     if (hunks.length === 0) {
-      throw new NeonBridgeError(
+      throw new AiStudioBridgeError(
         'INVALID_INPUT',
         `File patch for ${targetPath} contains no hunks.`,
       );
@@ -280,7 +280,7 @@ export function parseUnifiedDiff(patchText: string): ParsedPatch {
   }
 
   if (files.length === 0) {
-    throw new NeonBridgeError('INVALID_INPUT', 'No valid unified diff file entries found.');
+    throw new AiStudioBridgeError('INVALID_INPUT', 'No valid unified diff file entries found.');
   }
 
   return {

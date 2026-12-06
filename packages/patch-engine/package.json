@@ -1,5 +1,5 @@
 {
-  "name": "@neon-bridge/patch-engine",
+  "name": "@aistudio-bridge/patch-engine",
   "version": "0.1.0",
   "type": "module",
   "main": "./dist/index.js",
@@ -14,7 +14,7 @@
     "build": "tsc -b"
   },
   "dependencies": {
-    "@neon-bridge/shared": "*",
+    "@aistudio-bridge/shared": "*",
     "zod": "^4.6.7"
   }
 }

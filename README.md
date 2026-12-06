@@ -1,8 +1,8 @@
-# Neon Bridge
+# AIStudio Bridge
 
 **Local AI Engineering Delegation Platform** that bridges **Antigravity IDE** to **Google AI Studio** (`https://aistudio.google.com/`) through a local stdio MCP server and persistent Chrome Playwright automation—without depending on paid model APIs.
 
-## Why Neon Bridge?
+## Why AIStudio Bridge?
 
 - **Minimize Antigravity quota usage**: Deterministic repository scanning, dependency ranking, token estimation, task persistence, and patch validation run locally outside Antigravity's reasoning loop.
 - **Model-agnostic**: Dynamically discovers whatever models and thinking levels are visible in your Google AI Studio session (`Gemini 4 Neon`, `Gemini 4 Hydrogen`, `Gemini 4 Carbon`, `Gemini 4 Argon`, etc.).
@@ -12,7 +12,7 @@
 ## Prerequisites
 
 - Node.js `>= 22` (tested on `v24.12.0`)
-- Google Chrome installed (macOS default: `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`, configurable via `NEON_CHROME_PATH`)
+- Google Chrome installed (macOS default: `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`, configurable via `AISTUDIO_CHROME_PATH`)
 - A Google account with access to https://aistudio.google.com/
 
 ## Quick Start
@@ -39,7 +39,7 @@ npm run install:global
 
 After `npm run install:global`, refresh MCP servers in Antigravity (**Additional Options (`...`) > MCP Servers > Refresh**) or start a new session.
 
-To uninstall only Neon Bridge's global MCP entry and skill without touching other servers:
+To uninstall only AIStudio Bridge's global MCP entry and skill without touching other servers:
 
 ```bash
 npm run uninstall:global
@@ -47,12 +47,12 @@ npm run uninstall:global
 
 ## Workspace Architecture
 
-- `packages/shared`: Types, Zod v4 schemas, `NeonBridgeError`, path safety, stderr redacting Pino logger.
+- `packages/shared`: Types, Zod v4 schemas, `AiStudioBridgeError`, path safety, stderr redacting Pino logger.
 - `packages/context-engine`: `.gitignore`/secret-aware repo scanner, import/caller dependency graph, deterministic ranker, line-numbered context bundler.
 - `packages/patch-engine`: Unified diff extractor/parser, path-traversal & git dirty-file validator, previewer, backup/rollback applier.
 - `packages/task-engine`: SQLite (`better-sqlite3`) task lifecycle store, artifact writer, persistent profiles & presets store.
 - `packages/browser`: Persistent Chrome session, AI Studio navigator, dynamic model & Run Settings automation, prompt submitter, response extractor.
-- `packages/mcp-server`: Official `@modelcontextprotocol/server` v2 stdio MCP server (`neon_*` tools).
+- `packages/mcp-server`: Official `@modelcontextprotocol/server` v2 stdio MCP server (`aistudio_*` tools).
 - `apps/cli`: CLI for `auth`, `status`, `list-models`, `discover-settings`, `verify-selectors`, `route`, `plan`, `prepare`, `preview-patch`, `apply-patch`, `rollback-patch`, `verify-patch`, `analytics`, `prune`, `install`, `uninstall`, `doctor`, and `e2e`.
 
 ## Testing

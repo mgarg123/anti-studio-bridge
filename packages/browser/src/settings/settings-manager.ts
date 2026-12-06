@@ -6,7 +6,7 @@ import {
   type ThinkingLevel,
   type ToolKey,
   type ToolToggles,
-} from '@neon-bridge/shared';
+} from '@aistudio-bridge/shared';
 import { ensureRunSettingsOpen } from './settings-helpers.js';
 import { ThinkingAndSystemManager } from './thinking-and-system.js';
 import { ToolsAndAdvancedManager } from './tools-and-advanced.js';

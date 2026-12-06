@@ -1,20 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import path from 'node:path';
 import {
-  NeonBridgeError,
+  AiStudioBridgeError,
   PrepareTaskInputSchema,
   SetSettingsInputSchema,
   redactSensitiveText,
   resolveSafeSubpath,
-} from '@neon-bridge/shared';
+} from '@aistudio-bridge/shared';
 
 describe('shared utilities', () => {
   it('blocks path traversal and absolute paths in resolveSafeSubpath', () => {
-    const base = '/tmp/neon-tasks';
+    const base = '/tmp/aistudio-tasks';
     expect(resolveSafeSubpath(base, 'task_123')).toBe(path.resolve(base, 'task_123'));
 
-    expect(() => resolveSafeSubpath(base, '../etc/passwd')).toThrowError(NeonBridgeError);
-    expect(() => resolveSafeSubpath(base, '/etc/passwd')).toThrowError(NeonBridgeError);
+    expect(() => resolveSafeSubpath(base, '../etc/passwd')).toThrowError(AiStudioBridgeError);
+    expect(() => resolveSafeSubpath(base, '/etc/passwd')).toThrowError(AiStudioBridgeError);
   });
 
   it('redacts tokens, cookies, and API keys from log text', () => {

@@ -1,15 +1,15 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
-import { DiscoverSettingsInputSchema } from '@neon-bridge/shared';
-import { type NeonRuntimeContext, errorResult, jsonTextResult } from './tool-helpers.js';
+import { DiscoverSettingsInputSchema } from '@aistudio-bridge/shared';
+import { type AiStudioRuntimeContext, errorResult, jsonTextResult } from './tool-helpers.js';
 
-export function registerBrowserTools(server: McpServer, ctx: NeonRuntimeContext): void {
+export function registerBrowserTools(server: McpServer, ctx: AiStudioRuntimeContext): void {
   server.registerTool(
-    'neon_status',
+    'aistudio_status',
     {
-      title: 'Neon Bridge Status',
+      title: 'AIStudio Bridge Status',
       description:
-        'Check Neon Bridge MCP health, Chrome browser availability, AI Studio authentication state, and selected model.',
+        'Check AIStudio Bridge MCP health, Chrome browser availability, AI Studio authentication state, and selected model.',
       inputSchema: z.object({
         launch_browser: z
           .boolean()
@@ -34,7 +34,7 @@ export function registerBrowserTools(server: McpServer, ctx: NeonRuntimeContext)
         const cachedModels = ctx.settingsStore.getCachedDiscoveredModels();
 
         return jsonTextResult({
-          server: 'neon-bridge-mcp',
+          server: 'aistudio-bridge-mcp',
           status: 'ok',
           browser: browserHealth,
           ...(selectorHealth ? { selectorHealth } : {}),
@@ -54,7 +54,7 @@ export function registerBrowserTools(server: McpServer, ctx: NeonRuntimeContext)
   );
 
   server.registerTool(
-    'neon_list_models',
+    'aistudio_list_models',
     {
       title: 'List AI Studio Models',
       description:
@@ -113,7 +113,7 @@ export function registerBrowserTools(server: McpServer, ctx: NeonRuntimeContext)
   );
 
   server.registerTool(
-    'neon_discover_settings',
+    'aistudio_discover_settings',
     {
       title: 'Discover AI Studio Run Settings',
       description:

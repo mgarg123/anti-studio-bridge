@@ -8,7 +8,7 @@ coverage/
 
 # Runtime data & browser session (keep directory structure, ignore state)
 data/browser-profile/
-data/neon-bridge.db*
+data/*.db*
 data/tasks/*
 data/results/*
 data/patches/*

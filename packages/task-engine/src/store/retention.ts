@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { NeonBridgeError, type NeonPaths, resolveSafeSubpath } from '@neon-bridge/shared';
+import { AiStudioBridgeError, type AiStudioPaths, resolveSafeSubpath } from '@aistudio-bridge/shared';
 import type { TaskStore } from './sqlite.js';
 
 export interface DeleteTaskResult {
@@ -24,16 +24,16 @@ export interface PruneTasksResult {
 
 export function deleteTaskAndArtifacts(
   taskStore: TaskStore,
-  paths: NeonPaths,
+  paths: AiStudioPaths,
   taskId: string,
 ): DeleteTaskResult {
   if (!/^[a-zA-Z0-9_-]+$/.test(taskId)) {
-    throw new NeonBridgeError('INVALID_INPUT', `Invalid task ID format: ${taskId}`);
+    throw new AiStudioBridgeError('INVALID_INPUT', `Invalid task ID format: ${taskId}`);
   }
 
   const task = taskStore.getTaskOrThrow(taskId);
   if (task.status === 'SUBMITTING' || task.status === 'GENERATING') {
-    throw new NeonBridgeError(
+    throw new AiStudioBridgeError(
       'INVALID_STATE_TRANSITION',
       `Cannot delete active task ${taskId} (${task.status}). Cancel it first.`,
     );
@@ -74,7 +74,7 @@ export function deleteTaskAndArtifacts(
 
 export function pruneOldTasks(
   taskStore: TaskStore,
-  paths: NeonPaths,
+  paths: AiStudioPaths,
   options: PruneTasksOptions,
 ): PruneTasksResult {
   const cutoffIso = new Date(
@@ -110,7 +110,7 @@ export function pruneOldTasks(
   };
 }
 
-export function getArtifactDirectoryDiskSummary(paths: NeonPaths): {
+export function getArtifactDirectoryDiskSummary(paths: AiStudioPaths): {
   tasksCount: number;
   patchesCount: number;
 } {

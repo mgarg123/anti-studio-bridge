@@ -1,4 +1,4 @@
-import type { TaskType, ThinkingLevel } from '@neon-bridge/shared';
+import type { TaskType, ThinkingLevel } from '@aistudio-bridge/shared';
 
 export interface RouteTaskInput {
   taskType: TaskType;

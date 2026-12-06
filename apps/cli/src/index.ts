@@ -4,13 +4,13 @@ import { stdin as input, stdout as output } from 'node:process';
 import {
   THINKING_LEVELS,
   type ThinkingLevel,
-  resolveNeonPaths,
-  toNeonBridgeError,
-} from '@neon-bridge/shared';
-import { AiStudioClient, BrowserSessionManager, collectDomDiagnostics } from '@neon-bridge/browser';
-import { applyPatchSafely, previewPatch, rollbackPatch, runPostPatchVerification } from '@neon-bridge/patch-engine';
+  resolveAiStudioPaths,
+  toAiStudioBridgeError,
+} from '@aistudio-bridge/shared';
+import { AiStudioClient, BrowserSessionManager, collectDomDiagnostics } from '@aistudio-bridge/browser';
+import { applyPatchSafely, previewPatch, rollbackPatch, runPostPatchVerification } from '@aistudio-bridge/patch-engine';
 import { runDoctor } from './doctor.js';
-import { installNeonBridge, uninstallNeonBridge } from './install.js';
+import { installAiStudioBridge, uninstallAiStudioBridge } from './install.js';
 import {
   SettingsStore,
   TaskArtifactStore,
@@ -22,13 +22,13 @@ import {
   planTaskDeterministically,
   pruneOldTasks,
   routeTaskDeterministically,
-} from '@neon-bridge/task-engine';
+} from '@aistudio-bridge/task-engine';
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const command = args[0] ?? 'help';
 
-  const paths = resolveNeonPaths();
+  const paths = resolveAiStudioPaths();
   const taskStore = new TaskStore(paths.databasePath);
   const artifactStore = new TaskArtifactStore(paths);
   const settingsStore = new SettingsStore(paths, taskStore);
@@ -322,7 +322,7 @@ async function main(): Promise<void> {
       }
 
       case 'install': {
-        const res = installNeonBridge({
+        const res = installAiStudioBridge({
           paths,
           skipBuild: args.includes('--skip-build'),
         });
@@ -332,9 +332,9 @@ async function main(): Promise<void> {
       }
 
       case 'uninstall': {
-        const res = uninstallNeonBridge();
+        const res = uninstallAiStudioBridge();
         console.log(JSON.stringify(res, null, 2));
-        console.log('\nRemoved Neon Bridge global MCP entry and skill. Refresh MCP servers in Antigravity to unload.');
+        console.log('\nRemoved AIStudio Bridge global MCP entry and skill. Refresh MCP servers in Antigravity to unload.');
         break;
       }
 
@@ -357,7 +357,7 @@ async function main(): Promise<void> {
         const searchOn = args.includes('--search');
         const promptArg =
           readFlag(args, '--prompt') ??
-          'Respond with exactly one line confirming you received this Neon Bridge test prompt, plus your current model name.';
+          'Respond with exactly one line confirming you received this AIStudio Bridge test prompt, plus your current model name.';
 
         if (thinkingArg && !THINKING_LEVELS.includes(thinkingArg)) {
           throw new Error(`Invalid --thinking level. Expected one of: ${THINKING_LEVELS.join(', ')}`);
@@ -387,7 +387,7 @@ async function main(): Promise<void> {
         const prepared = taskManager.prepareTask({
           taskDescription: promptArg,
           taskType: 'general_question',
-          title: 'Neon Bridge E2E Round Trip Test',
+          title: 'AIStudio Bridge E2E Round Trip Test',
         });
 
         console.log(`Prepared task: ${prepared.task.id}`);
@@ -426,7 +426,7 @@ async function main(): Promise<void> {
       }
 
       default: {
-        console.log(`Neon Bridge CLI
+        console.log(`AIStudio Bridge CLI
 
 Commands:
   status [--browser]            Check local config, SQLite, and optionally browser auth state
@@ -451,8 +451,8 @@ Commands:
   apply-patch <task_id> --approve
                                 Apply a validated patch with backup creation
   rollback-patch <task_id>      Rollback an applied patch using its saved backup
-  install [--skip-build]        Build and register Neon Bridge globally in ~/.gemini/config/
-  uninstall                     Remove Neon Bridge from ~/.gemini/config/ without touching other servers
+  install [--skip-build]        Build and register AIStudio Bridge globally in ~/.gemini/config/
+  uninstall                     Remove AIStudio Bridge from ~/.gemini/config/ without touching other servers
   doctor                        Run environment, Chrome, SQLite, and Antigravity integration checks
   e2e [--model M] [--thinking L] [--preset P] [--profile ID] [--max-tokens N] [--media-resolution R] [--search] [--prompt P]
                                 Run a full end-to-end prompt round trip against Google AI Studio
@@ -460,7 +460,7 @@ Commands:
       }
     }
   } catch (err) {
-    const bridgeErr = toNeonBridgeError(err);
+    const bridgeErr = toAiStudioBridgeError(err);
     console.error(JSON.stringify(bridgeErr.toJSON(), null, 2));
     process.exitCode = 1;
   } finally {

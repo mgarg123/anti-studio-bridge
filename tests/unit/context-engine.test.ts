@@ -2,11 +2,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ContextEngine, buildDependencyGraph } from '@neon-bridge/context-engine';
-import { NeonBridgeError } from '@neon-bridge/shared';
+import { ContextEngine, buildDependencyGraph } from '@aistudio-bridge/context-engine';
+import { AiStudioBridgeError } from '@aistudio-bridge/shared';
 
 function createTempRepo(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'neon-ctx-test-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aistudio-ctx-test-'));
   fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
   fs.mkdirSync(path.join(dir, 'tests'), { recursive: true });
   fs.mkdirSync(path.join(dir, 'node_modules/pkg'), { recursive: true });
@@ -116,7 +116,7 @@ describe('context-engine', () => {
         includedFiles: ['../outside.ts'],
         budgetTokens: 4000,
       }),
-    ).toThrowError(NeonBridgeError);
+    ).toThrowError(AiStudioBridgeError);
   });
 
   it('redacts inline token and API key patterns from bundled context files', () => {

@@ -1,5 +1,5 @@
 import type { Locator, Page } from 'playwright';
-import { NeonBridgeError, createLogger } from '@neon-bridge/shared';
+import { AiStudioBridgeError, createLogger } from '@aistudio-bridge/shared';
 import {
   AI_STUDIO_SELECTORS,
   findFirstVisibleLocator,
@@ -33,7 +33,7 @@ export class ResponseExtractor {
         if (stopBtn) {
           await stopBtn.click().catch(() => undefined);
         }
-        throw new NeonBridgeError('TASK_CANCELLED', 'Task generation was cancelled by user.');
+        throw new AiStudioBridgeError('TASK_CANCELLED', 'Task generation was cancelled by user.');
       }
 
       await this.checkForErrorBanner(page);
@@ -70,7 +70,7 @@ export class ResponseExtractor {
       await page.waitForTimeout(700);
     }
 
-    throw new NeonBridgeError(
+    throw new AiStudioBridgeError(
       'GENERATION_TIMEOUT',
       `Timed out waiting for AI Studio generation completion after ${timeoutMs}ms.`,
     );
@@ -147,7 +147,7 @@ export class ResponseExtractor {
     }
     const text = (await errorLocator.innerText().catch(() => '')).trim();
     if (text && /error|quota|rate limit|failed|blocked|something went wrong/i.test(text)) {
-      throw new NeonBridgeError('EXTRACTION_FAILED', `AI Studio reported an error: ${text}`);
+      throw new AiStudioBridgeError('EXTRACTION_FAILED', `AI Studio reported an error: ${text}`);
     }
   }
 }
