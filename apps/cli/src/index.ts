@@ -4,13 +4,13 @@ import { stdin as input, stdout as output } from 'node:process';
 import {
   THINKING_LEVELS,
   type ThinkingLevel,
-  resolveAiStudioPaths,
-  toAiStudioBridgeError,
-} from '@aistudio-bridge/shared';
-import { BrowserSessionManager, collectDomDiagnostics, createBrowserClient } from '@aistudio-bridge/browser';
-import { applyPatchSafely, previewPatch, rollbackPatch, runPostPatchVerification } from '@aistudio-bridge/patch-engine';
+  resolveAntiStudioPaths,
+  toAntiStudioBridgeError,
+} from '@anti-studio-bridge/shared';
+import { BrowserSessionManager, collectDomDiagnostics, createBrowserClient } from '@anti-studio-bridge/browser';
+import { applyPatchSafely, previewPatch, rollbackPatch, runPostPatchVerification } from '@anti-studio-bridge/patch-engine';
 import { runDoctor } from './doctor.js';
-import { installAiStudioBridge, uninstallAiStudioBridge } from './install.js';
+import { installAntiStudioBridge, uninstallAntiStudioBridge } from './install.js';
 import {
   SettingsStore,
   TaskArtifactStore,
@@ -22,13 +22,13 @@ import {
   planTaskDeterministically,
   pruneOldTasks,
   routeTaskDeterministically,
-} from '@aistudio-bridge/task-engine';
+} from '@anti-studio-bridge/task-engine';
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const command = args[0] ?? 'help';
 
-  const paths = resolveAiStudioPaths();
+  const paths = resolveAntiStudioPaths();
   const taskStore = new TaskStore(paths.databasePath);
   const artifactStore = new TaskArtifactStore(paths);
   const settingsStore = new SettingsStore(paths, taskStore);
@@ -333,7 +333,7 @@ async function main(): Promise<void> {
           : args.includes('--headed')
             ? false
             : undefined;
-        const res = installAiStudioBridge({
+        const res = installAntiStudioBridge({
           paths,
           skipBuild: args.includes('--skip-build'),
           ...(headlessFlag !== undefined ? { headless: headlessFlag } : {}),
@@ -344,9 +344,9 @@ async function main(): Promise<void> {
       }
 
       case 'uninstall': {
-        const res = uninstallAiStudioBridge();
+        const res = uninstallAntiStudioBridge();
         console.log(JSON.stringify(res, null, 2));
-        console.log('\nRemoved AIStudio Bridge global MCP entry and skill. Refresh MCP servers in Antigravity to unload.');
+        console.log('\nRemoved Anti-Studio Bridge global MCP entry and skill. Refresh MCP servers in Antigravity to unload.');
         break;
       }
 
@@ -369,7 +369,7 @@ async function main(): Promise<void> {
         const searchOn = args.includes('--search');
         const promptArg =
           readFlag(args, '--prompt') ??
-          'Respond with exactly one line confirming you received this AIStudio Bridge test prompt, plus your current model name.';
+          'Respond with exactly one line confirming you received this Anti-Studio Bridge test prompt, plus your current model name.';
 
         if (thinkingArg && !THINKING_LEVELS.includes(thinkingArg)) {
           throw new Error(`Invalid --thinking level. Expected one of: ${THINKING_LEVELS.join(', ')}`);
@@ -399,7 +399,7 @@ async function main(): Promise<void> {
         const prepared = taskManager.prepareTask({
           taskDescription: promptArg,
           taskType: 'general_question',
-          title: 'AIStudio Bridge E2E Round Trip Test',
+          title: 'Anti-Studio Bridge E2E Round Trip Test',
         });
 
         console.log(`Prepared task: ${prepared.task.id}`);
@@ -438,7 +438,7 @@ async function main(): Promise<void> {
       }
 
       default: {
-        console.log(`AIStudio Bridge CLI
+        console.log(`Anti-Studio Bridge CLI
 
 Commands:
   status [--browser]            Check local config, SQLite, and optionally browser auth state
@@ -464,8 +464,8 @@ Commands:
                                 Apply a validated patch with backup creation
   rollback-patch <task_id>      Rollback an applied patch using its saved backup
   install [--skip-build] [--headless|--headed]
-                                Build and register AIStudio Bridge globally in ~/.gemini/config/
-  uninstall                     Remove AIStudio Bridge from ~/.gemini/config/ without touching other servers
+                                Build and register Anti-Studio Bridge globally in ~/.gemini/config/
+  uninstall                     Remove Anti-Studio Bridge from ~/.gemini/config/ without touching other servers
   doctor                        Run environment, Chrome, SQLite, and Antigravity integration checks
   e2e [--model M] [--thinking L] [--preset P] [--profile ID] [--max-tokens N] [--media-resolution R] [--search] [--headless|--headed] [--prompt P]
                                 Run a full end-to-end prompt round trip against Google AI Studio
@@ -473,7 +473,7 @@ Commands:
       }
     }
   } catch (err) {
-    const bridgeErr = toAiStudioBridgeError(err);
+    const bridgeErr = toAntiStudioBridgeError(err);
     console.error(JSON.stringify(bridgeErr.toJSON(), null, 2));
     process.exitCode = 1;
   } finally {

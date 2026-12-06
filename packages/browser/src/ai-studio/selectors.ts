@@ -1,5 +1,5 @@
 import type { Locator, Page } from 'playwright';
-import { AiStudioBridgeError } from '@aistudio-bridge/shared';
+import { AntiStudioBridgeError } from '@anti-studio-bridge/shared';
 
 export interface DomDiagnostics {
   url: string;
@@ -250,9 +250,9 @@ export async function buildSelectorDriftError(
   page: Page,
   what: string,
   triedSelectors: readonly string[],
-): Promise<AiStudioBridgeError> {
+): Promise<AntiStudioBridgeError> {
   const diagnostics = await collectDomDiagnostics(page);
-  return new AiStudioBridgeError(
+  return new AntiStudioBridgeError(
     'SELECTOR_DRIFT',
     `Could not locate ${what} in Google AI Studio UI`,
     {

@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright';
 import { describe, expect, it } from 'vitest';
-import { AiStudioBridgeError } from '@aistudio-bridge/shared';
+import { AntiStudioBridgeError } from '@anti-studio-bridge/shared';
 import {
   AiStudioClient,
   AiStudioModelManager,
@@ -13,7 +13,7 @@ import {
   PromptSubmitter,
   ResponseExtractor,
   resolveChromeExecutable,
-} from '@aistudio-bridge/browser';
+} from '@anti-studio-bridge/browser';
 
 const fixturePath = path.resolve(process.cwd(), 'tests/fixtures/mock-aistudio.html');
 const executablePath = resolveChromeExecutable() ?? undefined;
@@ -55,12 +55,12 @@ describe('browser automation against mock AI Studio fixture', () => {
       // Unsupported thinking level must fail explicitly without silent fallback
       await expect(
         settingsManager.applyThinkingLevel(page, 'Extra High'),
-      ).rejects.toThrowError(AiStudioBridgeError);
+      ).rejects.toThrowError(AntiStudioBridgeError);
 
       // Unsupported advanced setting (temperature) must fail explicitly without silent fallback
       await expect(
         settingsManager.applyAdvancedSettings(page, { temperature: 0.5 }),
-      ).rejects.toThrowError(AiStudioBridgeError);
+      ).rejects.toThrowError(AntiStudioBridgeError);
 
       const client = new AiStudioClient({ profileDir: '/tmp/unused' });
       let generatingObserved = false;
@@ -144,14 +144,14 @@ describe('browser automation against mock AI Studio fixture', () => {
           signal: controller.signal,
           timeoutMs: 5000,
         }),
-      ).rejects.toThrowError(AiStudioBridgeError);
+      ).rejects.toThrowError(AntiStudioBridgeError);
     } finally {
       await browser.close();
     }
   }, 20_000);
 
   it('rejects launching a persistent Chrome profile locked by a live SingletonLock PID', async () => {
-    const tmpProfile = fs.mkdtempSync(path.join(os.tmpdir(), 'aistudio-lock-test-'));
+    const tmpProfile = fs.mkdtempSync(path.join(os.tmpdir(), 'anti-studio-lock-test-'));
     try {
       fs.symlinkSync(`${os.hostname()}-999999`, path.join(tmpProfile, 'SingletonLock'));
       // Fake lock for another live PID (parent pid or pid 1 is alive, while 999999 would not be unless unlucky; use process.ppid)

@@ -6,8 +6,8 @@ import {
   loadExclusionsConfig,
   rankFiles,
   RepositoryScanner,
-} from '@aistudio-bridge/context-engine';
-import type { TaskType } from '@aistudio-bridge/shared';
+} from '@anti-studio-bridge/context-engine';
+import type { TaskType } from '@anti-studio-bridge/shared';
 
 export interface PlanTaskInput {
   repositoryRoot: string;

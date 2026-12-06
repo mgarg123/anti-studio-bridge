@@ -22,7 +22,7 @@ export function redactSensitiveText(input: string): string {
 }
 
 export function createLogger(name: string): Logger {
-  const level = process.env['AISTUDIO_LOG_LEVEL'] ?? 'info';
+  const level = process.env['ANTI_STUDIO_LOG_LEVEL'] ?? 'info';
   // Always write to fd 2 (stderr) so MCP stdio stdout JSON-RPC is never polluted.
   const destination = pino.destination({ fd: 2, sync: false });
 

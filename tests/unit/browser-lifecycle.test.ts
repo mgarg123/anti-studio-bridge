@@ -7,7 +7,7 @@ import {
   BrokerBrowserClient,
   resolveMacAppBundlePath,
   startBrokerDaemon,
-} from '@aistudio-bridge/browser';
+} from '@anti-studio-bridge/browser';
 
 describe('AiStudioClient browser lifecycle and idle release', () => {
   const dirs: string[] = [];
@@ -19,7 +19,7 @@ describe('AiStudioClient browser lifecycle and idle release', () => {
   });
 
   it('closes an idle launched browser automatically after idleTimeoutMs', async () => {
-    const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aistudio-idle-profile-'));
+    const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'anti-studio-idle-profile-'));
     dirs.push(profileDir);
 
     const client = new AiStudioClient({
@@ -86,7 +86,7 @@ describe('AiStudioClient browser lifecycle and idle release', () => {
   });
 
   it('does not auto-close browser during launchForAuth when login is still required', async () => {
-    const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aistudio-auth-profile-'));
+    const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'anti-studio-auth-profile-'));
     dirs.push(profileDir);
 
     const client = new AiStudioClient({
@@ -134,7 +134,7 @@ describe('AiStudioClient browser lifecycle and idle release', () => {
   });
 
   it('shares a single broker daemon across concurrent clients over Unix socket', async () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aistudio-broker-unit-'));
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'anti-studio-broker-unit-'));
     dirs.push(tmpDir);
     const profileDir = path.join(tmpDir, 'profile');
     const socketPath = path.join(tmpDir, 'broker.sock');
@@ -168,7 +168,7 @@ describe('AiStudioClient browser lifecycle and idle release', () => {
   });
 
   it('resolves macOS .app bundle paths for non-focus open -g Chrome launches', () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aistudio-app-bundle-'));
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'anti-studio-app-bundle-'));
     dirs.push(tmpDir);
 
     const fakeApp = path.join(tmpDir, 'Google Chrome.app');

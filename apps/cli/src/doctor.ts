@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { AiStudioPaths } from '@aistudio-bridge/shared';
-import { resolveChromeExecutable } from '@aistudio-bridge/browser';
-import type { SettingsStore, TaskStore } from '@aistudio-bridge/task-engine';
+import type { AntiStudioPaths } from '@anti-studio-bridge/shared';
+import { resolveChromeExecutable } from '@anti-studio-bridge/browser';
+import type { SettingsStore, TaskStore } from '@anti-studio-bridge/task-engine';
 import { resolveGeminiConfigDir } from './install.js';
 
 export interface DoctorCheck {
@@ -17,7 +17,7 @@ export interface DoctorReport {
 }
 
 export function runDoctor(
-  paths: AiStudioPaths,
+  paths: AntiStudioPaths,
   taskStore: TaskStore,
   settingsStore: SettingsStore,
   geminiConfigDirOverride?: string,
@@ -43,7 +43,7 @@ export function runDoctor(
   checks.push({
     name: 'chrome_executable',
     ok: chromePath !== null,
-    detail: chromePath ?? 'Google Chrome executable not found; set AISTUDIO_CHROME_PATH',
+    detail: chromePath ?? 'Google Chrome executable not found; set ANTI_STUDIO_CHROME_PATH',
   });
 
   checks.push({
@@ -51,7 +51,7 @@ export function runDoctor(
     ok: fs.existsSync(paths.browserProfileDir),
     detail: fs.existsSync(paths.browserProfileDir)
       ? `${paths.browserProfileDir} (initialized)`
-      : `${paths.browserProfileDir} (not yet initialized; run 'aistudio-bridge auth')`,
+      : `${paths.browserProfileDir} (not yet initialized; run 'anti-studio-bridge auth')`,
   });
 
   let dbOk = false;
@@ -76,7 +76,7 @@ export function runDoctor(
       const cfg = JSON.parse(fs.readFileSync(mcpConfigPath, 'utf8')) as {
         mcpServers?: Record<string, unknown>;
       };
-      mcpRegistered = Boolean(cfg.mcpServers && 'aistudio-bridge' in cfg.mcpServers);
+      mcpRegistered = Boolean(cfg.mcpServers && 'anti-studio-bridge' in cfg.mcpServers);
     } catch {
       mcpRegistered = false;
     }
@@ -87,7 +87,7 @@ export function runDoctor(
     detail: mcpRegistered ? mcpConfigPath : `Not registered in ${mcpConfigPath}; run 'install'`,
   });
 
-  const globalSkillPath = path.join(geminiDir, 'skills', 'aistudio-bridge', 'SKILL.md');
+  const globalSkillPath = path.join(geminiDir, 'skills', 'anti-studio-bridge', 'SKILL.md');
   checks.push({
     name: 'global_skill_installed',
     ok: fs.existsSync(globalSkillPath),

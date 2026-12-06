@@ -1,5 +1,5 @@
 import type { Locator, Page } from 'playwright';
-import { AiStudioBridgeError } from '@aistudio-bridge/shared';
+import { AntiStudioBridgeError } from '@anti-studio-bridge/shared';
 import { AI_STUDIO_SELECTORS, findFirstVisibleLocator } from '../ai-studio/selectors.js';
 
 export async function ensureRunSettingsOpen(page: Page): Promise<boolean> {
@@ -67,7 +67,7 @@ export function mapSafetyThresholdToSliderValue(threshold: string): string {
     case 'high':
       return '3';
     default:
-      throw new AiStudioBridgeError(
+      throw new AntiStudioBridgeError(
         'INVALID_INPUT',
         `Unsupported safety threshold "${threshold}". Expected Off, Block few, Block some, Block most, or a numeric slider value.`,
       );

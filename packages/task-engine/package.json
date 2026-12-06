@@ -1,5 +1,5 @@
 {
-  "name": "@aistudio-bridge/task-engine",
+  "name": "@anti-studio-bridge/task-engine",
   "version": "0.1.0",
   "type": "module",
   "main": "./dist/index.js",
@@ -14,9 +14,9 @@
     "build": "tsc -b"
   },
   "dependencies": {
-    "@aistudio-bridge/context-engine": "*",
-    "@aistudio-bridge/patch-engine": "*",
-    "@aistudio-bridge/shared": "*",
+    "@anti-studio-bridge/context-engine": "*",
+    "@anti-studio-bridge/patch-engine": "*",
+    "@anti-studio-bridge/shared": "*",
     "better-sqlite3": "^13.2.0",
     "zod": "^4.6.7"
   }

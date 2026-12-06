@@ -1,15 +1,15 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
-import { DiscoverSettingsInputSchema } from '@aistudio-bridge/shared';
+import { DiscoverSettingsInputSchema } from '@anti-studio-bridge/shared';
 import { type AiStudioRuntimeContext, errorResult, jsonTextResult } from './tool-helpers.js';
 
 export function registerBrowserTools(server: McpServer, ctx: AiStudioRuntimeContext): void {
   server.registerTool(
-    'aistudio_status',
+    'anti_studio_status',
     {
-      title: 'AIStudio Bridge Status',
+      title: 'Anti-Studio Bridge Status',
       description:
-        'Check AIStudio Bridge MCP health, Chrome browser availability, AI Studio authentication state, and selected model.',
+        'Check Anti-Studio Bridge MCP health, Chrome browser availability, AI Studio authentication state, and selected model.',
       inputSchema: z.object({
         launch_browser: z
           .boolean()
@@ -44,7 +44,7 @@ export function registerBrowserTools(server: McpServer, ctx: AiStudioRuntimeCont
         const cachedModels = ctx.settingsStore.getCachedDiscoveredModels();
 
         return jsonTextResult({
-          server: 'aistudio-bridge-mcp',
+          server: 'anti-studio-bridge-mcp',
           status: 'ok',
           browser: {
             ...browserHealth,
@@ -68,7 +68,7 @@ export function registerBrowserTools(server: McpServer, ctx: AiStudioRuntimeCont
   );
 
   server.registerTool(
-    'aistudio_list_models',
+    'anti_studio_list_models',
     {
       title: 'List AI Studio Models',
       description:
@@ -127,7 +127,7 @@ export function registerBrowserTools(server: McpServer, ctx: AiStudioRuntimeCont
   );
 
   server.registerTool(
-    'aistudio_discover_settings',
+    'anti_studio_discover_settings',
     {
       title: 'Discover AI Studio Run Settings',
       description:

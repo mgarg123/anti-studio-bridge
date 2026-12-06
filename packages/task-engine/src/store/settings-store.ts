@@ -6,14 +6,14 @@ import {
   DefaultsConfigSchema,
   type DiscoveredModel,
   type DiscoveredRunSettings,
-  AiStudioBridgeError,
-  type AiStudioPaths,
+  AntiStudioBridgeError,
+  type AntiStudioPaths,
   ProfilesConfigSchema,
   type RunSettings,
   RunSettingsSchema,
   type SystemInstructionProfile,
   SystemInstructionProfileSchema,
-} from '@aistudio-bridge/shared';
+} from '@anti-studio-bridge/shared';
 import type { TaskStore } from './sqlite.js';
 
 const RUNTIME_SETTINGS_KEY = 'run_settings';
@@ -44,7 +44,7 @@ export class SettingsStore {
   };
 
   constructor(
-    private readonly paths: AiStudioPaths,
+    private readonly paths: AntiStudioPaths,
     private readonly taskStore: TaskStore,
   ) {
     this.defaults = this.loadDefaults();
@@ -86,13 +86,13 @@ export class SettingsStore {
   }
 
   public getDefaults(): DefaultsConfig {
-    const rawHeadless = process.env['AISTUDIO_HEADLESS'];
+    const rawHeadless = process.env['ANTI_STUDIO_HEADLESS'];
     const parsedHeadless =
       rawHeadless !== undefined
         ? ['true', '1', 'yes'].includes(rawHeadless.trim().toLowerCase())
         : this.defaults.headless;
 
-    const rawIdleTimeout = process.env['AISTUDIO_BROWSER_IDLE_TIMEOUT_MS'];
+    const rawIdleTimeout = process.env['ANTI_STUDIO_BROWSER_IDLE_TIMEOUT_MS'];
     const parsedIdleTimeout =
       rawIdleTimeout !== undefined && /^\d+$/.test(rawIdleTimeout.trim())
         ? Number(rawIdleTimeout.trim())
@@ -101,7 +101,7 @@ export class SettingsStore {
     return {
       ...this.defaults,
       chromeExecutablePath:
-        process.env['AISTUDIO_CHROME_PATH'] ?? this.defaults.chromeExecutablePath,
+        process.env['ANTI_STUDIO_CHROME_PATH'] ?? this.defaults.chromeExecutablePath,
       headless: parsedHeadless,
       ...(parsedIdleTimeout !== undefined ? { browserIdleTimeoutMs: parsedIdleTimeout } : {}),
     };
@@ -136,7 +136,7 @@ export class SettingsStore {
     if (patch.presetName && patch.presetName !== 'Custom') {
       const preset = this.listPresets().find((p) => p.name === patch.presetName);
       if (!preset) {
-        throw new AiStudioBridgeError('NOT_FOUND', `Unknown configuration preset: ${patch.presetName}`);
+        throw new AntiStudioBridgeError('NOT_FOUND', `Unknown configuration preset: ${patch.presetName}`);
       }
       next = {
         ...next,
@@ -156,7 +156,7 @@ export class SettingsStore {
     if (next.systemProfileId) {
       const exists = this.listSystemProfiles().some((p) => p.id === next.systemProfileId);
       if (!exists) {
-        throw new AiStudioBridgeError(
+        throw new AntiStudioBridgeError(
           'NOT_FOUND',
           `Unknown system instruction profile: ${next.systemProfileId}`,
         );
@@ -199,7 +199,7 @@ export class SettingsStore {
   }): SystemInstructionProfile {
     const profiles = this.listSystemProfiles();
     if (profiles.some((p) => p.id === input.id)) {
-      throw new AiStudioBridgeError(
+      throw new AntiStudioBridgeError(
         'INVALID_INPUT',
         `System instruction profile "${input.id}" already exists.`,
       );
@@ -220,7 +220,7 @@ export class SettingsStore {
     const profiles = this.listSystemProfiles();
     const index = profiles.findIndex((p) => p.id === id);
     if (index === -1) {
-      throw new AiStudioBridgeError('NOT_FOUND', `System instruction profile not found: ${id}`);
+      throw new AntiStudioBridgeError('NOT_FOUND', `System instruction profile not found: ${id}`);
     }
 
     const existing = profiles[index]!;
@@ -242,10 +242,10 @@ export class SettingsStore {
     const profiles = this.listSystemProfiles();
     const target = profiles.find((p) => p.id === id);
     if (!target) {
-      throw new AiStudioBridgeError('NOT_FOUND', `System instruction profile not found: ${id}`);
+      throw new AntiStudioBridgeError('NOT_FOUND', `System instruction profile not found: ${id}`);
     }
     if (target.builtIn) {
-      throw new AiStudioBridgeError(
+      throw new AntiStudioBridgeError(
         'INVALID_INPUT',
         `Cannot delete built-in system instruction profile "${id}". You may edit it or create a custom profile.`,
       );
@@ -282,7 +282,7 @@ export class SettingsStore {
     advanced?: RunSettings['advanced'];
   }): ConfigurationPreset {
     if (input.systemProfileId && !this.getSystemProfile(input.systemProfileId)) {
-      throw new AiStudioBridgeError(
+      throw new AntiStudioBridgeError(
         'NOT_FOUND',
         `Unknown system instruction profile: ${input.systemProfileId}`,
       );
@@ -321,10 +321,10 @@ export class SettingsStore {
     const presets = this.listPresets();
     const target = presets.find((p) => p.name === name);
     if (!target) {
-      throw new AiStudioBridgeError('NOT_FOUND', `Configuration preset not found: ${name}`);
+      throw new AntiStudioBridgeError('NOT_FOUND', `Configuration preset not found: ${name}`);
     }
     if (target.builtIn) {
-      throw new AiStudioBridgeError(
+      throw new AntiStudioBridgeError(
         'INVALID_INPUT',
         `Cannot delete built-in preset "${name}". You may edit it or save a new custom preset.`,
       );
@@ -359,7 +359,7 @@ export class SettingsStore {
     const payload = {
       lastDiscoveredAt: new Date().toISOString(),
       discoveredModels: models,
-      notes: 'Populated dynamically from the visible Google AI Studio interface via aistudio_list_models.',
+      notes: 'Populated dynamically from the visible Google AI Studio interface via anti_studio_list_models.',
     };
     fs.writeFileSync(modelsPath, JSON.stringify(payload, null, 2), 'utf8');
   }

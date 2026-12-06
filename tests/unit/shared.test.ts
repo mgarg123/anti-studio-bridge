@@ -1,20 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import path from 'node:path';
 import {
-  AiStudioBridgeError,
+  AntiStudioBridgeError,
   PrepareTaskInputSchema,
   SetSettingsInputSchema,
   redactSensitiveText,
   resolveSafeSubpath,
-} from '@aistudio-bridge/shared';
+} from '@anti-studio-bridge/shared';
 
 describe('shared utilities', () => {
   it('blocks path traversal and absolute paths in resolveSafeSubpath', () => {
-    const base = '/tmp/aistudio-tasks';
+    const base = '/tmp/anti-studio-tasks';
     expect(resolveSafeSubpath(base, 'task_123')).toBe(path.resolve(base, 'task_123'));
 
-    expect(() => resolveSafeSubpath(base, '../etc/passwd')).toThrowError(AiStudioBridgeError);
-    expect(() => resolveSafeSubpath(base, '/etc/passwd')).toThrowError(AiStudioBridgeError);
+    expect(() => resolveSafeSubpath(base, '../etc/passwd')).toThrowError(AntiStudioBridgeError);
+    expect(() => resolveSafeSubpath(base, '/etc/passwd')).toThrowError(AntiStudioBridgeError);
   });
 
   it('redacts tokens, cookies, and API keys from log text', () => {

@@ -1,17 +1,17 @@
 # Browser Automation Guide
 
-AIStudio Bridge drives Google AI Studio (`https://aistudio.google.com/prompts/new_chat`) through visible UI interactions using Playwright's `chromium.launchPersistentContext`.
+Anti-Studio Bridge drives Google AI Studio (`https://aistudio.google.com/prompts/new_chat`) through visible UI interactions using Playwright's `chromium.launchPersistentContext`.
 
 ## Persistent Chrome Profile
 
-- Default profile path: `data/browser-profile/` (override with `AISTUDIO_DATA_DIR`).
-- Uses real Google Chrome on macOS (`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`, override with `AISTUDIO_CHROME_PATH`) with `chromiumSandbox: true`.
+- Default profile path: `data/browser-profile/` (override with `ANTI_STUDIO_DATA_DIR`).
+- Uses real Google Chrome on macOS (`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`, override with `ANTI_STUDIO_CHROME_PATH`) with `chromiumSandbox: true`.
 - Never reads or exports cookies from the user's personal Chrome profile.
 
 ## Authentication & Security Controls
 
 - `AiStudioNavigator.inspectState` classifies page state into `authenticated`, `login_required`, `challenge_required`, or `unknown`.
-- When `login_required` or `challenge_required` is detected, AIStudio Bridge throws `AUTH_REQUIRED` or `CHALLENGE_REQUIRED` with instructions for the user to sign in or complete verification manually in the visible browser window.
+- When `login_required` or `challenge_required` is detected, Anti-Studio Bridge throws `AUTH_REQUIRED` or `CHALLENGE_REQUIRED` with instructions for the user to sign in or complete verification manually in the visible browser window.
 - CAPTCHAs and login gates are never bypassed.
 
 ## Selector Strategy & Drift Diagnostics

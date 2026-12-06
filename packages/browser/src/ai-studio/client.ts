@@ -6,11 +6,11 @@ import {
   type DiscoveredModel,
   type DiscoveredRunSettings,
   type GenerationResult,
-  AiStudioBridgeError,
+  AntiStudioBridgeError,
   type ThinkingLevel,
   type ToolToggles,
   createLogger,
-} from '@aistudio-bridge/shared';
+} from '@anti-studio-bridge/shared';
 import { ResponseExtractor } from '../extraction/response-extractor.js';
 import { AiStudioNavigator } from '../navigation/navigator.js';
 import { BrowserSessionManager, type BrowserSessionOptions } from '../session/profile-manager.js';
@@ -163,7 +163,7 @@ export class AiStudioClient implements AiStudioBrowserClient {
     signal?: AbortSignal,
   ): Promise<T> {
     if (signal?.aborted) {
-      throw new AiStudioBridgeError('TASK_CANCELLED', 'Task was cancelled before acquiring browser lock.');
+      throw new AntiStudioBridgeError('TASK_CANCELLED', 'Task was cancelled before acquiring browser lock.');
     }
 
     this.waiterCount += 1;
@@ -181,7 +181,7 @@ export class AiStudioClient implements AiStudioBrowserClient {
         await new Promise<void>((resolve, reject) => {
           const onAbort = () => {
             reject(
-              new AiStudioBridgeError('TASK_CANCELLED', 'Task was cancelled while waiting for browser lock.'),
+              new AntiStudioBridgeError('TASK_CANCELLED', 'Task was cancelled while waiting for browser lock.'),
             );
           };
           signal.addEventListener('abort', onAbort, { once: true });
@@ -201,7 +201,7 @@ export class AiStudioClient implements AiStudioBrowserClient {
       }
 
       if (signal?.aborted) {
-        throw new AiStudioBridgeError('TASK_CANCELLED', 'Task was cancelled before starting operation.');
+        throw new AntiStudioBridgeError('TASK_CANCELLED', 'Task was cancelled before starting operation.');
       }
 
       acquired = true;
@@ -400,7 +400,7 @@ export class AiStudioClient implements AiStudioBrowserClient {
     onPhaseChange?: (phase: 'THINKING' | 'GENERATING', selectedModel: string | null) => void,
   ): Promise<GenerationResult> {
     if (request.signal?.aborted) {
-      throw new AiStudioBridgeError('TASK_CANCELLED', 'Task was cancelled before starting.');
+      throw new AntiStudioBridgeError('TASK_CANCELLED', 'Task was cancelled before starting.');
     }
 
     return this.withBrowserLock(
@@ -425,7 +425,7 @@ export class AiStudioClient implements AiStudioBrowserClient {
     onPhaseChange?: (phase: 'THINKING' | 'GENERATING', selectedModel: string | null) => void,
   ): Promise<GenerationResult> {
     if (request.signal?.aborted) {
-      throw new AiStudioBridgeError('TASK_CANCELLED', 'Task was cancelled before execution.');
+      throw new AntiStudioBridgeError('TASK_CANCELLED', 'Task was cancelled before execution.');
     }
 
     let selectedModel: string | null = await this.modelManager.getSelectedModel(page);

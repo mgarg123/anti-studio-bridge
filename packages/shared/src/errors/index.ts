@@ -16,7 +16,7 @@ export type ErrorCode =
   | 'TASK_CANCELLED'
   | 'INTERNAL_ERROR';
 
-export class AiStudioBridgeError extends Error {
+export class AntiStudioBridgeError extends Error {
   public readonly code: ErrorCode;
   public readonly details?: Record<string, unknown>;
   public readonly remediation?: string;
@@ -31,7 +31,7 @@ export class AiStudioBridgeError extends Error {
     },
   ) {
     super(message, options?.cause !== undefined ? { cause: options.cause } : undefined);
-    this.name = 'AiStudioBridgeError';
+    this.name = 'AntiStudioBridgeError';
     this.code = code;
     this.details = options?.details;
     this.remediation = options?.remediation;
@@ -48,12 +48,12 @@ export class AiStudioBridgeError extends Error {
   }
 }
 
-export function toAiStudioBridgeError(err: unknown, fallbackCode: ErrorCode = 'INTERNAL_ERROR'): AiStudioBridgeError {
-  if (err instanceof AiStudioBridgeError) {
+export function toAntiStudioBridgeError(err: unknown, fallbackCode: ErrorCode = 'INTERNAL_ERROR'): AntiStudioBridgeError {
+  if (err instanceof AntiStudioBridgeError) {
     return err;
   }
   if (err instanceof Error) {
-    return new AiStudioBridgeError(fallbackCode, err.message, { cause: err });
+    return new AntiStudioBridgeError(fallbackCode, err.message, { cause: err });
   }
-  return new AiStudioBridgeError(fallbackCode, String(err));
+  return new AntiStudioBridgeError(fallbackCode, String(err));
 }

@@ -1,7 +1,7 @@
 import Database from 'better-sqlite3';
 import path from 'node:path';
 import {
-  AiStudioBridgeError,
+  AntiStudioBridgeError,
   type TaskError,
   type TaskRecord,
   type TaskStatus,
@@ -9,7 +9,7 @@ import {
   type ThinkingLevel,
   VALID_TASK_TRANSITIONS,
   ensureDirExists,
-} from '@aistudio-bridge/shared';
+} from '@anti-studio-bridge/shared';
 
 interface TaskRow {
   id: string;
@@ -278,7 +278,7 @@ export class TaskStore {
   public getTaskOrThrow(taskId: string): TaskRecord {
     const task = this.getTask(taskId);
     if (!task) {
-      throw new AiStudioBridgeError('NOT_FOUND', `Task not found: ${taskId}`);
+      throw new AntiStudioBridgeError('NOT_FOUND', `Task not found: ${taskId}`);
     }
     return task;
   }
@@ -324,7 +324,7 @@ export class TaskStore {
       const current = this.getTaskOrThrow(taskId);
       const allowed = VALID_TASK_TRANSITIONS[current.status];
       if (!allowed.includes(toStatus)) {
-        throw new AiStudioBridgeError(
+        throw new AntiStudioBridgeError(
           'INVALID_STATE_TRANSITION',
           `Cannot transition task ${taskId} from ${current.status} to ${toStatus}`,
           { details: { taskId, from: current.status, to: toStatus } },

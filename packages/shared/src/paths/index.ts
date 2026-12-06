@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AiStudioBridgeError } from '../errors/index.js';
+import { AntiStudioBridgeError } from '../errors/index.js';
 
-export interface AiStudioPaths {
+export interface AntiStudioPaths {
   rootDir: string;
   configDir: string;
   dataDir: string;
@@ -15,7 +15,7 @@ export interface AiStudioPaths {
 }
 
 export function findProjectRoot(startDir?: string): string {
-  const envRoot = process.env['AISTUDIO_BRIDGE_HOME'];
+  const envRoot = process.env['ANTI_STUDIO_BRIDGE_HOME'];
   if (envRoot && fs.existsSync(envRoot)) {
     return path.resolve(envRoot);
   }
@@ -40,10 +40,10 @@ export function findProjectRoot(startDir?: string): string {
   return process.cwd();
 }
 
-export function resolveAiStudioPaths(rootDir?: string): AiStudioPaths {
+export function resolveAntiStudioPaths(rootDir?: string): AntiStudioPaths {
   const resolvedRoot = path.resolve(rootDir ?? findProjectRoot());
-  const dataDir = process.env['AISTUDIO_DATA_DIR']
-    ? path.resolve(process.env['AISTUDIO_DATA_DIR'])
+  const dataDir = process.env['ANTI_STUDIO_DATA_DIR']
+    ? path.resolve(process.env['ANTI_STUDIO_DATA_DIR'])
     : path.join(resolvedRoot, 'data');
 
   return {
@@ -54,7 +54,7 @@ export function resolveAiStudioPaths(rootDir?: string): AiStudioPaths {
     resultsDir: path.join(dataDir, 'results'),
     patchesDir: path.join(dataDir, 'patches'),
     browserProfileDir: path.join(dataDir, 'browser-profile'),
-    databasePath: path.join(dataDir, 'aistudio-bridge.db'),
+    databasePath: path.join(dataDir, 'anti-studio-bridge.db'),
   };
 }
 
@@ -74,13 +74,13 @@ export function atomicWriteFileSync(filePath: string, content: string): void {
  */
 export function resolveSafeSubpath(baseDir: string, unsafeRelativePath: string): string {
   if (path.isAbsolute(unsafeRelativePath)) {
-    throw new AiStudioBridgeError('PATH_TRAVERSAL', `Absolute path not allowed: ${unsafeRelativePath}`);
+    throw new AntiStudioBridgeError('PATH_TRAVERSAL', `Absolute path not allowed: ${unsafeRelativePath}`);
   }
   const resolvedBase = path.resolve(baseDir);
   const resolvedTarget = path.resolve(resolvedBase, unsafeRelativePath);
   const rel = path.relative(resolvedBase, resolvedTarget);
   if (rel.startsWith('..') || path.isAbsolute(rel)) {
-    throw new AiStudioBridgeError(
+    throw new AntiStudioBridgeError(
       'PATH_TRAVERSAL',
       `Path escapes allowed directory: ${unsafeRelativePath}`,
     );
@@ -115,7 +115,7 @@ export function assertRealpathWithinBase(baseDir: string, unsafeRelativePath: st
       const linkTarget = fs.realpathSync(probe);
       const relLink = path.relative(realBase, linkTarget);
       if (relLink.startsWith('..') || path.isAbsolute(relLink)) {
-        throw new AiStudioBridgeError(
+        throw new AntiStudioBridgeError(
           'PATH_TRAVERSAL',
           `Symlink escapes allowed directory: ${unsafeRelativePath}`,
         );
@@ -124,7 +124,7 @@ export function assertRealpathWithinBase(baseDir: string, unsafeRelativePath: st
     const realProbe = fs.realpathSync(probe);
     const relReal = path.relative(realBase, realProbe);
     if (relReal.startsWith('..') || path.isAbsolute(relReal)) {
-      throw new AiStudioBridgeError(
+      throw new AntiStudioBridgeError(
         'PATH_TRAVERSAL',
         `Resolved path escapes allowed directory: ${unsafeRelativePath}`,
       );

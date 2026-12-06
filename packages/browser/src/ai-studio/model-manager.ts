@@ -1,9 +1,9 @@
 import type { Page } from 'playwright';
 import {
   type DiscoveredModel,
-  AiStudioBridgeError,
+  AntiStudioBridgeError,
   createLogger,
-} from '@aistudio-bridge/shared';
+} from '@anti-studio-bridge/shared';
 import {
   AI_STUDIO_SELECTORS,
   buildSelectorDriftError,
@@ -124,7 +124,7 @@ export class AiStudioModelManager {
 
     if (!match) {
       await this.closeModelPicker(page, trigger, current);
-      throw new AiStudioBridgeError(
+      throw new AntiStudioBridgeError(
         'MODEL_NOT_FOUND',
         `Model "${requestedModel}" was not found in the visible AI Studio interface.`,
         {
@@ -134,7 +134,7 @@ export class AiStudioModelManager {
               m.identifier ? `${m.name} (${m.identifier})` : m.name,
             ),
           },
-          remediation: 'Run aistudio_list_models to inspect currently available models and choose an exact name.',
+          remediation: 'Run anti_studio_list_models to inspect currently available models and choose an exact name.',
         },
       );
     }
@@ -142,7 +142,7 @@ export class AiStudioModelManager {
     const clicked = await this.clickModelOption(page, match);
     if (!clicked) {
       await this.closeModelPicker(page, trigger, current);
-      throw new AiStudioBridgeError(
+      throw new AntiStudioBridgeError(
         'SELECTOR_DRIFT',
         `Found model "${match.name}" in list, but could not click its option element.`,
       );

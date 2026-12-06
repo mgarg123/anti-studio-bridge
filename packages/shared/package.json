@@ -1,5 +1,5 @@
 {
-  "name": "@aistudio-bridge/shared",
+  "name": "@anti-studio-bridge/shared",
   "version": "0.1.0",
   "type": "module",
   "main": "./dist/index.js",

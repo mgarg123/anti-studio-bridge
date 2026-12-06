@@ -3,14 +3,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  AiStudioBridgeError,
-  type AiStudioPaths,
+  AntiStudioBridgeError,
+  type AntiStudioPaths,
   atomicWriteFileSync,
   ensureDirExists,
-} from '@aistudio-bridge/shared';
+} from '@anti-studio-bridge/shared';
 
 export interface GlobalInstallOptions {
-  paths: AiStudioPaths;
+  paths: AntiStudioPaths;
   geminiConfigDir?: string;
   nodeExecutable?: string;
   skipBuild?: boolean;
@@ -65,7 +65,7 @@ function readMcpConfigObject(mcpConfigPath: string): Record<string, unknown> {
   }
   const parsed = JSON.parse(rawText) as unknown;
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new AiStudioBridgeError(
+    throw new AntiStudioBridgeError(
       'INVALID_INPUT',
       `Existing ${mcpConfigPath} is not a JSON object; aborting to avoid data loss.`,
     );
@@ -76,7 +76,7 @@ function readMcpConfigObject(mcpConfigPath: string): Record<string, unknown> {
     serversRaw !== undefined &&
     (typeof serversRaw !== 'object' || serversRaw === null || Array.isArray(serversRaw))
   ) {
-    throw new AiStudioBridgeError(
+    throw new AntiStudioBridgeError(
       'INVALID_INPUT',
       `Existing ${mcpConfigPath} has a non-object "mcpServers" field; aborting.`,
     );
@@ -84,12 +84,12 @@ function readMcpConfigObject(mcpConfigPath: string): Record<string, unknown> {
   return record;
 }
 
-export function installAiStudioBridge(options: GlobalInstallOptions): GlobalInstallResult {
+export function installAntiStudioBridge(options: GlobalInstallOptions): GlobalInstallResult {
   const { paths } = options;
   const geminiConfigDir = resolveGeminiConfigDir(options.geminiConfigDir);
   const mcpConfigPath = path.join(geminiConfigDir, 'mcp_config.json');
-  const skillSrcPath = path.join(paths.rootDir, '.agents', 'skills', 'aistudio-bridge', 'SKILL.md');
-  const skillDestDir = path.join(geminiConfigDir, 'skills', 'aistudio-bridge');
+  const skillSrcPath = path.join(paths.rootDir, '.agents', 'skills', 'anti-studio-bridge', 'SKILL.md');
+  const skillDestDir = path.join(geminiConfigDir, 'skills', 'anti-studio-bridge');
   const skillDestPath = path.join(skillDestDir, 'SKILL.md');
   const serverEntryPath = path.join(paths.rootDir, 'packages', 'mcp-server', 'dist', 'index.js');
 
@@ -101,16 +101,16 @@ export function installAiStudioBridge(options: GlobalInstallOptions): GlobalInst
   }
 
   if (!fs.existsSync(serverEntryPath)) {
-    throw new AiStudioBridgeError(
+    throw new AntiStudioBridgeError(
       'NOT_FOUND',
       `Built MCP server entrypoint not found at ${serverEntryPath}. Run 'npm run build' first.`,
     );
   }
 
   if (!fs.existsSync(skillSrcPath)) {
-    throw new AiStudioBridgeError(
+    throw new AntiStudioBridgeError(
       'NOT_FOUND',
-      `AIStudio Bridge SKILL.md not found at ${skillSrcPath}.`,
+      `Anti-Studio Bridge SKILL.md not found at ${skillSrcPath}.`,
     );
   }
 
@@ -118,24 +118,24 @@ export function installAiStudioBridge(options: GlobalInstallOptions): GlobalInst
 
   const parsedConfig = readMcpConfigObject(mcpConfigPath);
   if (fs.existsSync(mcpConfigPath)) {
-    fs.copyFileSync(mcpConfigPath, `${mcpConfigPath}.aistudio-bridge.backup`);
+    fs.copyFileSync(mcpConfigPath, `${mcpConfigPath}.anti-studio-bridge.backup`);
   }
 
   const existingServers = (parsedConfig['mcpServers'] as Record<string, unknown> | undefined) ?? {};
-  const preservedServers = Object.keys(existingServers).filter((k) => k !== 'aistudio-bridge');
+  const preservedServers = Object.keys(existingServers).filter((k) => k !== 'anti-studio-bridge');
 
   const mergedConfig: Record<string, unknown> = {
     ...parsedConfig,
     mcpServers: {
       ...existingServers,
-      'aistudio-bridge': {
+      'anti-studio-bridge': {
         command: resolveStableNodeExecutable(options.nodeExecutable),
         args: [serverEntryPath],
         env: {
-          AISTUDIO_BRIDGE_HOME: paths.rootDir,
-          AISTUDIO_DATA_DIR: paths.dataDir,
+          ANTI_STUDIO_BRIDGE_HOME: paths.rootDir,
+          ANTI_STUDIO_DATA_DIR: paths.dataDir,
           ...(options.headless !== undefined
-            ? { AISTUDIO_HEADLESS: options.headless ? 'true' : 'false' }
+            ? { ANTI_STUDIO_HEADLESS: options.headless ? 'true' : 'false' }
             : {}),
         },
       },
@@ -151,14 +151,14 @@ export function installAiStudioBridge(options: GlobalInstallOptions): GlobalInst
   const verifyJson = JSON.parse(fs.readFileSync(mcpConfigPath, 'utf8')) as {
     mcpServers?: Record<string, unknown>;
   };
-  if (!verifyJson.mcpServers || !verifyJson.mcpServers['aistudio-bridge']) {
-    throw new AiStudioBridgeError(
+  if (!verifyJson.mcpServers || !verifyJson.mcpServers['anti-studio-bridge']) {
+    throw new AntiStudioBridgeError(
       'INTERNAL_ERROR',
-      `Failed to verify aistudio-bridge entry in ${mcpConfigPath}`,
+      `Failed to verify anti-studio-bridge entry in ${mcpConfigPath}`,
     );
   }
   if (!fs.existsSync(skillDestPath) || fs.readFileSync(skillDestPath, 'utf8').trim().length === 0) {
-    throw new AiStudioBridgeError(
+    throw new AntiStudioBridgeError(
       'INTERNAL_ERROR',
       `Failed to verify installed SKILL.md at ${skillDestPath}`,
     );
@@ -172,12 +172,12 @@ export function installAiStudioBridge(options: GlobalInstallOptions): GlobalInst
   };
 }
 
-export function uninstallAiStudioBridge(options?: {
+export function uninstallAntiStudioBridge(options?: {
   geminiConfigDir?: string;
 }): GlobalUninstallResult {
   const geminiConfigDir = resolveGeminiConfigDir(options?.geminiConfigDir);
   const mcpConfigPath = path.join(geminiConfigDir, 'mcp_config.json');
-  const skillDestDir = path.join(geminiConfigDir, 'skills', 'aistudio-bridge');
+  const skillDestDir = path.join(geminiConfigDir, 'skills', 'anti-studio-bridge');
 
   let removedServerEntry = false;
   let remainingServers: string[] = [];
@@ -187,10 +187,10 @@ export function uninstallAiStudioBridge(options?: {
     const servers = parsed['mcpServers'];
     if (servers && typeof servers === 'object' && !Array.isArray(servers)) {
       const record = { ...(servers as Record<string, unknown>) };
-      if ('aistudio-bridge' in record) {
-        delete record['aistudio-bridge'];
+      if ('anti-studio-bridge' in record) {
+        delete record['anti-studio-bridge'];
         removedServerEntry = true;
-        fs.copyFileSync(mcpConfigPath, `${mcpConfigPath}.aistudio-bridge.backup`);
+        fs.copyFileSync(mcpConfigPath, `${mcpConfigPath}.anti-studio-bridge.backup`);
         const nextConfig = {
           ...parsed,
           mcpServers: record,

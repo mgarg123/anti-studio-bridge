@@ -1,5 +1,5 @@
 import type { Page } from 'playwright';
-import { AiStudioBridgeError, createLogger } from '@aistudio-bridge/shared';
+import { AntiStudioBridgeError, createLogger } from '@anti-studio-bridge/shared';
 import {
   AI_STUDIO_SELECTORS,
   buildSelectorDriftError,
@@ -29,7 +29,7 @@ export class PromptSubmitter {
     signal?: AbortSignal,
   ): Promise<SubmissionContext> {
     if (signal?.aborted) {
-      throw new AiStudioBridgeError('TASK_CANCELLED', 'Task was cancelled before prompt submission.');
+      throw new AntiStudioBridgeError('TASK_CANCELLED', 'Task was cancelled before prompt submission.');
     }
 
     // Clear any orphaned generation still running on the active tab before submitting
@@ -70,7 +70,7 @@ export class PromptSubmitter {
       }
       const actualValue = await input.inputValue().catch(() => '');
       if (actualValue.length !== promptText.length) {
-        throw new AiStudioBridgeError(
+        throw new AntiStudioBridgeError(
           'SUBMISSION_FAILED',
           `Prompt input truncated by browser (expected ${promptText.length} chars, got ${actualValue.length} chars).`,
           {
@@ -87,7 +87,7 @@ export class PromptSubmitter {
     await page.waitForTimeout(250);
 
     if (signal?.aborted) {
-      throw new AiStudioBridgeError('TASK_CANCELLED', 'Task was cancelled prior to clicking Run.');
+      throw new AntiStudioBridgeError('TASK_CANCELLED', 'Task was cancelled prior to clicking Run.');
     }
 
     const runButton = await findFirstVisibleLocator(
@@ -113,7 +113,7 @@ export class PromptSubmitter {
       disabled = await runButton.isDisabled().catch(() => false);
     }
     if (disabled) {
-      throw new AiStudioBridgeError(
+      throw new AntiStudioBridgeError(
         'SUBMISSION_FAILED',
         'Run button is disabled after entering the prompt.',
         {
@@ -145,7 +145,7 @@ export class PromptSubmitter {
         if (stopBtn) {
           await stopBtn.click().catch(() => undefined);
         }
-        throw new AiStudioBridgeError('TASK_CANCELLED', 'Task was cancelled during submission.');
+        throw new AntiStudioBridgeError('TASK_CANCELLED', 'Task was cancelled during submission.');
       }
 
       const errorLocator = page
@@ -154,7 +154,7 @@ export class PromptSubmitter {
       if (await errorLocator.isVisible().catch(() => false)) {
         const errText = (await errorLocator.innerText().catch(() => '')).trim();
         if (errText && /error|quota|rate limit|failed|blocked|something went wrong/i.test(errText)) {
-          throw new AiStudioBridgeError('SUBMISSION_FAILED', `AI Studio reported an error: ${errText}`);
+          throw new AntiStudioBridgeError('SUBMISSION_FAILED', `AI Studio reported an error: ${errText}`);
         }
       }
 
@@ -177,7 +177,7 @@ export class PromptSubmitter {
       await page.waitForTimeout(250);
     }
 
-    throw new AiStudioBridgeError(
+    throw new AntiStudioBridgeError(
       'SUBMISSION_FAILED',
       'Prompt was submitted, but AI Studio did not appear to start generating within 10 seconds.',
       {

@@ -1,16 +1,16 @@
 import { McpServer } from '@modelcontextprotocol/server';
 import {
   createLogger,
-  resolveAiStudioPaths,
-} from '@aistudio-bridge/shared';
-import { createBrowserClient } from '@aistudio-bridge/browser';
+  resolveAntiStudioPaths,
+} from '@anti-studio-bridge/shared';
+import { createBrowserClient } from '@anti-studio-bridge/browser';
 import {
   SettingsStore,
   TaskArtifactStore,
   TaskExecutionQueue,
   TaskManager,
   TaskStore,
-} from '@aistudio-bridge/task-engine';
+} from '@anti-studio-bridge/task-engine';
 import { type AiStudioRuntimeContext, registerAiStudioTools } from './tools/register-tools.js';
 import { registerAiStudioResources } from './resources/register-resources.js';
 import { registerAiStudioPrompts } from './prompts/register-prompts.js';
@@ -18,7 +18,7 @@ import { registerAiStudioPrompts } from './prompts/register-prompts.js';
 const logger = createLogger('mcp-server');
 
 export function createAiStudioRuntime(rootDir?: string): AiStudioRuntimeContext {
-  const paths = resolveAiStudioPaths(rootDir);
+  const paths = resolveAntiStudioPaths(rootDir);
   const taskStore = new TaskStore(paths.databasePath);
   const artifactStore = new TaskArtifactStore(paths);
   const settingsStore = new SettingsStore(paths, taskStore);
@@ -52,7 +52,7 @@ export function createAiStudioRuntime(rootDir?: string): AiStudioRuntimeContext 
 export function createAiStudioMcpServer(runtime: AiStudioRuntimeContext): McpServer {
   const server = new McpServer(
     {
-      name: 'aistudio-bridge',
+      name: 'anti-studio-bridge',
       version: '0.1.0',
     },
     {
@@ -67,7 +67,7 @@ export function createAiStudioMcpServer(runtime: AiStudioRuntimeContext): McpSer
   registerAiStudioTools(server, runtime);
   registerAiStudioResources(server, runtime);
   registerAiStudioPrompts(server);
-  logger.info({ rootDir: runtime.paths.rootDir }, 'Initialized AIStudio Bridge MCP server');
+  logger.info({ rootDir: runtime.paths.rootDir }, 'Initialized Anti-Studio Bridge MCP server');
   return server;
 }
 

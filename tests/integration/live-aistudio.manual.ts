@@ -8,12 +8,12 @@
  *   node apps/cli/dist/index.js e2e
  */
 import assert from 'node:assert/strict';
-import { resolveAiStudioPaths } from '@aistudio-bridge/shared';
-import { AiStudioClient } from '@aistudio-bridge/browser';
-import { SettingsStore, TaskArtifactStore, TaskManager, TaskStore } from '@aistudio-bridge/task-engine';
+import { resolveAntiStudioPaths } from '@anti-studio-bridge/shared';
+import { AiStudioClient } from '@anti-studio-bridge/browser';
+import { SettingsStore, TaskArtifactStore, TaskManager, TaskStore } from '@anti-studio-bridge/task-engine';
 
 async function runManualLiveIntegration(): Promise<void> {
-  const paths = resolveAiStudioPaths();
+  const paths = resolveAntiStudioPaths();
   const taskStore = new TaskStore(paths.databasePath);
   const artifactStore = new TaskArtifactStore(paths);
   const settingsStore = new SettingsStore(paths, taskStore);

@@ -7,10 +7,10 @@ import { promisify } from 'node:util';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
 import {
   DEFAULT_CHROME_CANDIDATES_MACOS,
-  AiStudioBridgeError,
+  AntiStudioBridgeError,
   createLogger,
   ensureDirExists,
-} from '@aistudio-bridge/shared';
+} from '@anti-studio-bridge/shared';
 
 const execFileAsync = promisify(execFile);
 const logger = createLogger('browser:profile');
@@ -34,7 +34,7 @@ export interface BrowserLaunchOverrides {
 export function resolveChromeExecutable(preferredPath?: string): string | null {
   const candidates = [
     preferredPath,
-    process.env['AISTUDIO_CHROME_PATH'],
+    process.env['ANTI_STUDIO_CHROME_PATH'],
     ...DEFAULT_CHROME_CANDIDATES_MACOS,
   ].filter((p): p is string => Boolean(p && p.trim().length > 0));
 
@@ -96,7 +96,7 @@ export class BrowserSessionManager {
 
     const ctx = this.context;
     if (!ctx) {
-      throw new AiStudioBridgeError(
+      throw new AntiStudioBridgeError(
         'BROWSER_NOT_AVAILABLE',
         'Failed to initialize persistent Chrome context',
       );
@@ -225,7 +225,7 @@ export class BrowserSessionManager {
         msg.includes('lock') ||
         msg.includes('already in use');
 
-      throw new AiStudioBridgeError(
+      throw new AntiStudioBridgeError(
         'BROWSER_NOT_AVAILABLE',
         isProfileLocked
           ? `Chrome profile directory is already in use: ${this.options.profileDir}`
@@ -233,8 +233,8 @@ export class BrowserSessionManager {
         {
           cause: err,
           remediation: isProfileLocked
-            ? 'Close any other running AIStudio Bridge Chrome window using this profile and retry.'
-            : 'Verify Google Chrome is installed or set AISTUDIO_CHROME_PATH to a valid Chrome binary.',
+            ? 'Close any other running Anti-Studio Bridge Chrome window using this profile and retry.'
+            : 'Verify Google Chrome is installed or set ANTI_STUDIO_CHROME_PATH to a valid Chrome binary.',
         },
       );
     }
@@ -320,17 +320,17 @@ function assertProfileNotLockedByLiveProcess(profileDir: string): void {
 
   try {
     process.kill(pid, 0);
-    throw new AiStudioBridgeError(
+    throw new AntiStudioBridgeError(
       'BROWSER_NOT_AVAILABLE',
       `Chrome profile "${profileDir}" is currently locked by active process PID ${pid}.`,
       {
         details: { profileDir, lockHost, pid },
         remediation:
-          'Close the other Chrome or AIStudio Bridge MCP/CLI process holding this profile, or use the already-running Antigravity MCP server.',
+          'Close the other Chrome or Anti-Studio Bridge MCP/CLI process holding this profile, or use the already-running Antigravity MCP server.',
       },
     );
   } catch (err) {
-    if (err instanceof AiStudioBridgeError) {
+    if (err instanceof AntiStudioBridgeError) {
       throw err;
     }
     // ESRCH means PID no longer exists (stale SingletonLock left by a prior crash)
@@ -347,7 +347,7 @@ function normalizeLaunchOverrides(
 }
 
 function resolveDefaultBackgroundLaunch(): boolean {
-  const raw = process.env['AISTUDIO_BACKGROUND_LAUNCH'];
+  const raw = process.env['ANTI_STUDIO_BACKGROUND_LAUNCH'];
   if (raw === undefined) {
     return true;
   }

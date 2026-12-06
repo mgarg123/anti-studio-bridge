@@ -2,11 +2,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ContextEngine, buildDependencyGraph } from '@aistudio-bridge/context-engine';
-import { AiStudioBridgeError } from '@aistudio-bridge/shared';
+import { ContextEngine, buildDependencyGraph } from '@anti-studio-bridge/context-engine';
+import { AntiStudioBridgeError } from '@anti-studio-bridge/shared';
 
 function createTempRepo(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aistudio-ctx-test-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anti-studio-ctx-test-'));
   fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
   fs.mkdirSync(path.join(dir, 'tests'), { recursive: true });
   fs.mkdirSync(path.join(dir, 'node_modules/pkg'), { recursive: true });
@@ -116,7 +116,7 @@ describe('context-engine', () => {
         includedFiles: ['../outside.ts'],
         budgetTokens: 4000,
       }),
-    ).toThrowError(AiStudioBridgeError);
+    ).toThrowError(AntiStudioBridgeError);
   });
 
   it('redacts inline token and API key patterns from bundled context files', () => {

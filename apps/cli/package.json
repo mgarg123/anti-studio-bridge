@@ -1,20 +1,20 @@
 {
-  "name": "@aistudio-bridge/cli",
+  "name": "@anti-studio-bridge/cli",
   "version": "0.1.0",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "bin": {
-    "aistudio-bridge": "./dist/index.js"
+    "anti-studio-bridge": "./dist/index.js"
   },
   "scripts": {
     "build": "tsc -b"
   },
   "dependencies": {
-    "@aistudio-bridge/browser": "*",
-    "@aistudio-bridge/patch-engine": "*",
-    "@aistudio-bridge/shared": "*",
-    "@aistudio-bridge/task-engine": "*",
+    "@anti-studio-bridge/browser": "*",
+    "@anti-studio-bridge/patch-engine": "*",
+    "@anti-studio-bridge/shared": "*",
+    "@anti-studio-bridge/task-engine": "*",
     "zod": "^4.6.7"
   }
 }

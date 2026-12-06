@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
-import { AiStudioBridgeError, type AiStudioPaths } from '@aistudio-bridge/shared';
+import { AntiStudioBridgeError, type AntiStudioPaths } from '@anti-studio-bridge/shared';
 import {
   SettingsStore,
   TaskArtifactStore,
@@ -12,10 +12,10 @@ import {
   buildAnalyticsReport,
   deleteTaskAndArtifacts,
   pruneOldTasks,
-} from '@aistudio-bridge/task-engine';
+} from '@anti-studio-bridge/task-engine';
 
-function createTempPaths(repoRoot: string): { tmpDir: string; paths: AiStudioPaths } {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aistudio-bridge-test-'));
+function createTempPaths(repoRoot: string): { tmpDir: string; paths: AntiStudioPaths } {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'anti-studio-bridge-test-'));
   const configDir = path.join(repoRoot, 'config');
   const dataDir = path.join(tmpDir, 'data');
   return {
@@ -28,7 +28,7 @@ function createTempPaths(repoRoot: string): { tmpDir: string; paths: AiStudioPat
       resultsDir: path.join(dataDir, 'results'),
       patchesDir: path.join(dataDir, 'patches'),
       browserProfileDir: path.join(dataDir, 'browser-profile'),
-      databasePath: path.join(dataDir, 'aistudio-bridge.db'),
+      databasePath: path.join(dataDir, 'anti-studio-bridge.db'),
     },
   };
 }
@@ -66,7 +66,7 @@ describe('task-engine', () => {
     const submitting = manager.beginSubmission(prepared.task.id);
     expect(submitting.status).toBe('SUBMITTING');
 
-    expect(() => manager.beginSubmission(prepared.task.id)).toThrowError(AiStudioBridgeError);
+    expect(() => manager.beginSubmission(prepared.task.id)).toThrowError(AntiStudioBridgeError);
 
     manager.markGenerating(prepared.task.id, 'Model A');
     const completed = manager.completeTask(prepared.task.id, {
@@ -108,7 +108,7 @@ describe('task-engine', () => {
       taskDescription: 'Analyze database pooling',
       taskType: 'architecture_review',
     });
-    expect(() => manager.beginSubmission(duplicate.task.id, false)).toThrowError(AiStudioBridgeError);
+    expect(() => manager.beginSubmission(duplicate.task.id, false)).toThrowError(AntiStudioBridgeError);
   });
 
   it('updates runtime settings and resolves built-in system instruction profiles', () => {
@@ -151,7 +151,7 @@ describe('task-engine', () => {
     });
     expect(settingsStore.getSystemProfile('ts-architect')?.instructions).toContain('zero any');
     expect(settingsStore.getSystemProfile('implementation-engineer')?.instructions).toContain('```json edit block');
-    expect(() => settingsStore.deleteSystemProfile('code-reviewer')).toThrowError(AiStudioBridgeError);
+    expect(() => settingsStore.deleteSystemProfile('code-reviewer')).toThrowError(AntiStudioBridgeError);
     expect(settingsStore.deleteSystemProfile('ts-architect')).toEqual({ deletedId: 'ts-architect' });
 
     // Custom preset CRUD + apply + built-in protection
@@ -167,7 +167,7 @@ describe('task-engine', () => {
     expect(applied.thinkingLevel).toBe('Extra High');
     expect(applied.tools.googleSearchGrounding).toBe(true);
     expect(applied.advanced.maxOutputTokens).toBe(16384);
-    expect(() => settingsStore.deletePreset('Balanced')).toThrowError(AiStudioBridgeError);
+    expect(() => settingsStore.deletePreset('Balanced')).toThrowError(AntiStudioBridgeError);
     settingsStore.deletePreset('Deep Research');
     expect(settingsStore.getSettings().presetName).toBe('Custom');
   });
@@ -291,29 +291,29 @@ describe('task-engine', () => {
         ...loaded,
         contextManifestPath: path.resolve(paths.tasksDir, '../../package.json'),
       };
-      expect(() => artifacts.readContextManifest(escapedTask)).toThrowError(AiStudioBridgeError);
+      expect(() => artifacts.readContextManifest(escapedTask)).toThrowError(AntiStudioBridgeError);
     } finally {
       store2.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 
-  it('parses AISTUDIO_HEADLESS and AISTUDIO_BROWSER_IDLE_TIMEOUT_MS environment overrides', () => {
+  it('parses ANTI_STUDIO_HEADLESS and ANTI_STUDIO_BROWSER_IDLE_TIMEOUT_MS environment overrides', () => {
     const repoRoot = path.resolve(process.cwd());
     const { tmpDir, paths } = createTempPaths(repoRoot);
     const taskStore = new TaskStore(paths.databasePath);
-    const prevHeadless = process.env['AISTUDIO_HEADLESS'];
-    const prevIdle = process.env['AISTUDIO_BROWSER_IDLE_TIMEOUT_MS'];
+    const prevHeadless = process.env['ANTI_STUDIO_HEADLESS'];
+    const prevIdle = process.env['ANTI_STUDIO_BROWSER_IDLE_TIMEOUT_MS'];
 
     try {
-      process.env['AISTUDIO_HEADLESS'] = '1';
-      process.env['AISTUDIO_BROWSER_IDLE_TIMEOUT_MS'] = '45000';
+      process.env['ANTI_STUDIO_HEADLESS'] = '1';
+      process.env['ANTI_STUDIO_BROWSER_IDLE_TIMEOUT_MS'] = '45000';
       const settings = new SettingsStore(paths, taskStore);
       const defaults = settings.getDefaults();
       expect(defaults.headless).toBe(true);
       expect(defaults.browserIdleTimeoutMs).toBe(45_000);
 
-      process.env['AISTUDIO_HEADLESS'] = 'false';
+      process.env['ANTI_STUDIO_HEADLESS'] = 'false';
       expect(settings.getDefaults().headless).toBe(false);
 
       // Verify JSON edit conversion + smart compact summary
@@ -369,14 +369,14 @@ describe('task-engine', () => {
       expect(compact.text).toContain('README.md [modify]');
     } finally {
       if (prevHeadless === undefined) {
-        delete process.env['AISTUDIO_HEADLESS'];
+        delete process.env['ANTI_STUDIO_HEADLESS'];
       } else {
-        process.env['AISTUDIO_HEADLESS'] = prevHeadless;
+        process.env['ANTI_STUDIO_HEADLESS'] = prevHeadless;
       }
       if (prevIdle === undefined) {
-        delete process.env['AISTUDIO_BROWSER_IDLE_TIMEOUT_MS'];
+        delete process.env['ANTI_STUDIO_BROWSER_IDLE_TIMEOUT_MS'];
       } else {
-        process.env['AISTUDIO_BROWSER_IDLE_TIMEOUT_MS'] = prevIdle;
+        process.env['ANTI_STUDIO_BROWSER_IDLE_TIMEOUT_MS'] = prevIdle;
       }
       taskStore.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });

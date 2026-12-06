@@ -6,18 +6,18 @@ import {
   extractUnifiedDiffFromResponse,
   parseUnifiedDiff,
   previewPatch,
-} from '@aistudio-bridge/patch-engine';
+} from '@anti-studio-bridge/patch-engine';
 import {
   type ContextManifest,
   type GenerationResult,
-  AiStudioBridgeError,
-  type AiStudioPaths,
+  AntiStudioBridgeError,
+  type AntiStudioPaths,
   type TaskRecord,
   assertRealpathWithinBase,
   atomicWriteFileSync,
   ensureDirExists,
   resolveSafeSubpath,
-} from '@aistudio-bridge/shared';
+} from '@anti-studio-bridge/shared';
 
 export interface PreparedTaskArtifactPaths {
   taskDir: string;
@@ -28,7 +28,7 @@ export interface PreparedTaskArtifactPaths {
 }
 
 export class TaskArtifactStore {
-  constructor(private readonly paths: AiStudioPaths) {
+  constructor(private readonly paths: AntiStudioPaths) {
     ensureDirExists(this.paths.tasksDir);
     ensureDirExists(this.paths.resultsDir);
     ensureDirExists(this.paths.patchesDir);
@@ -36,7 +36,7 @@ export class TaskArtifactStore {
 
   public getTaskDir(taskId: string): string {
     if (!/^[a-zA-Z0-9_-]+$/.test(taskId)) {
-      throw new AiStudioBridgeError('INVALID_INPUT', `Invalid task ID format: ${taskId}`);
+      throw new AntiStudioBridgeError('INVALID_INPUT', `Invalid task ID format: ${taskId}`);
     }
     return resolveSafeSubpath(this.paths.tasksDir, taskId);
   }
@@ -76,7 +76,7 @@ export class TaskArtifactStore {
 
   public readPrompt(task: TaskRecord): string {
     if (!fs.existsSync(task.promptPath)) {
-      throw new AiStudioBridgeError('NOT_FOUND', `Prompt file missing for task ${task.id}`);
+      throw new AntiStudioBridgeError('NOT_FOUND', `Prompt file missing for task ${task.id}`);
     }
     return fs.readFileSync(task.promptPath, 'utf8');
   }
@@ -102,7 +102,7 @@ export class TaskArtifactStore {
     const taskDir = this.getTaskDir(task.id);
     ensureDirExists(taskDir);
 
-    const responsePath = path.join(taskDir, 'aistudio-response.md');
+    const responsePath = path.join(taskDir, 'anti-studio-response.md');
     const metadataPath = path.join(taskDir, 'metadata.json');
 
     const responseContent = result.thinkingText
@@ -160,7 +160,7 @@ export class TaskArtifactStore {
 
     // Fallback: extract unified diff or convert JSON edit payload from stored response
     const taskDir = this.getTaskDir(task.id);
-    const responsePath = task.resultPath ?? path.join(taskDir, 'aistudio-response.md');
+    const responsePath = task.resultPath ?? path.join(taskDir, 'anti-studio-response.md');
     if (fs.existsSync(responsePath)) {
       const responseText = fs.readFileSync(responsePath, 'utf8');
       const extracted = extractPatchFromResponse(
@@ -173,7 +173,7 @@ export class TaskArtifactStore {
       }
     }
 
-    throw new AiStudioBridgeError(
+    throw new AntiStudioBridgeError(
       'NOT_FOUND',
       `No unified diff or JSON edit patch found for task ${task.id}.`,
     );
@@ -188,9 +188,9 @@ export class TaskArtifactStore {
     metadata: Record<string, unknown> | null;
   } {
     const taskDir = this.getTaskDir(task.id);
-    const responsePath = task.resultPath ?? path.join(taskDir, 'aistudio-response.md');
+    const responsePath = task.resultPath ?? path.join(taskDir, 'anti-studio-response.md');
     if (!fs.existsSync(responsePath)) {
-      throw new AiStudioBridgeError('NOT_FOUND', `Result not yet available for task ${task.id}`);
+      throw new AntiStudioBridgeError('NOT_FOUND', `Result not yet available for task ${task.id}`);
     }
 
     const fullText = fs.readFileSync(responsePath, 'utf8');

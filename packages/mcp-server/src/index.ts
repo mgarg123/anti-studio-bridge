@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
-import { createLogger } from '@aistudio-bridge/shared';
+import { createLogger } from '@anti-studio-bridge/shared';
 import { createAiStudioMcpServer, createAiStudioRuntime, shutdownRuntime } from './server.js';
 
 export * from './server.js';
@@ -36,7 +36,7 @@ if (isExecutedDirectly()) {
       return;
     }
     shuttingDown = true;
-    logger.info({ reason }, 'Shutting down AIStudio Bridge MCP server');
+    logger.info({ reason }, 'Shutting down Anti-Studio Bridge MCP server');
     await handle.close().catch(() => undefined);
     await shutdownRuntime(runtime);
     process.exit(0);

@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import net from 'node:net';
 import { fileURLToPath } from 'node:url';
-import { createLogger, toAiStudioBridgeError } from '@aistudio-bridge/shared';
+import { createLogger, toAntiStudioBridgeError } from '@anti-studio-bridge/shared';
 import { AiStudioClient, type ExecutePromptRequest } from '../ai-studio/client.js';
 import type { BrowserSessionOptions } from '../session/profile-manager.js';
 import type { BrokerMessage, BrokerRequest } from './protocol.js';
@@ -186,7 +186,7 @@ export async function startBrokerDaemon(config: BrokerDaemonConfig): Promise<Run
           result,
         });
       } catch (err) {
-        const bridgeErr = toAiStudioBridgeError(err);
+        const bridgeErr = toAntiStudioBridgeError(err);
         sendMessage(socket, {
           id: req.id,
           type: 'error',
@@ -278,7 +278,7 @@ function isExecutedDirectly(): boolean {
 }
 
 if (isExecutedDirectly()) {
-  const rawB64 = process.env['AISTUDIO_BROKER_CONFIG_B64'];
+  const rawB64 = process.env['ANTI_STUDIO_BROKER_CONFIG_B64'];
   if (!rawB64) {
     process.exit(1);
   }

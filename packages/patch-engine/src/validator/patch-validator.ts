@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { AiStudioBridgeError, assertRealpathWithinBase } from '@aistudio-bridge/shared';
+import { AntiStudioBridgeError, assertRealpathWithinBase } from '@anti-studio-bridge/shared';
 import type { DiffHunk, ParsedFilePatch, ParsedPatch } from '../parser/diff-parser.js';
 
 export interface FileValidationIssue {
@@ -34,7 +34,7 @@ export function validateParsedPatch(
 ): PatchValidationResult {
   const resolvedRoot = path.resolve(repositoryRoot);
   if (!fs.existsSync(resolvedRoot) || !fs.statSync(resolvedRoot).isDirectory()) {
-    throw new AiStudioBridgeError(
+    throw new AntiStudioBridgeError(
       'NOT_FOUND',
       `Repository root does not exist: ${repositoryRoot}`,
     );
@@ -213,7 +213,7 @@ export function applyHunksInMemory(originalLines: string[], hunks: DiffHunk[]): 
 
     const matchedIndex = findHunkMatchIndex(result, expectedLines, approxIndex);
     if (matchedIndex === -1) {
-      throw new AiStudioBridgeError(
+      throw new AntiStudioBridgeError(
         'INVALID_INPUT',
         `Hunk ${hunk.header} does not match file content around line ${hunk.oldStart}.`,
       );

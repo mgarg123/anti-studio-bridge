@@ -5,25 +5,25 @@ import {
   AwaitTaskInputSchema,
   GetResultInputSchema,
   ListTasksInputSchema,
-  AiStudioBridgeError,
+  AntiStudioBridgeError,
   PlanTaskInputSchema,
   PrepareTaskInputSchema,
   RouteTaskInputSchema,
   SubmitTaskInputSchema,
   TaskIdInputSchema,
-  toAiStudioBridgeError,
-} from '@aistudio-bridge/shared';
+  toAntiStudioBridgeError,
+} from '@anti-studio-bridge/shared';
 import {
   planTaskDeterministically,
   routeTaskDeterministically,
-} from '@aistudio-bridge/task-engine';
+} from '@anti-studio-bridge/task-engine';
 import { type AiStudioRuntimeContext, errorResult, jsonTextResult } from './tool-helpers.js';
 
 export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext): void {
   server.registerTool(
-    'aistudio_route_task',
+    'anti_studio_route_task',
     {
-      title: 'Route AIStudio Task Deterministically',
+      title: 'Route Anti-Studio Task Deterministically',
       description:
         'Determine optimal preset, system instruction profile, thinking level, and context budget for a task using local rule-based routing (zero LLM quota).',
       inputSchema: RouteTaskInputSchema,
@@ -54,7 +54,7 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
   );
 
   server.registerTool(
-    'aistudio_plan_task',
+    'anti_studio_plan_task',
     {
       title: 'Plan Multi-Step Delegation',
       description:
@@ -81,9 +81,9 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
   );
 
   server.registerTool(
-    'aistudio_prepare_task',
+    'anti_studio_prepare_task',
     {
-      title: 'Prepare AIStudio Task',
+      title: 'Prepare Anti-Studio Task',
       description:
         'Prepare a task prompt and manifest locally in SQLite and data/tasks/, returning a compact manifest and task_id.',
       inputSchema: PrepareTaskInputSchema,
@@ -147,7 +147,7 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
   );
 
   server.registerTool(
-    'aistudio_inspect_context',
+    'anti_studio_inspect_context',
     {
       title: 'Inspect Prepared Task Context',
       description:
@@ -187,9 +187,9 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
   );
 
   server.registerTool(
-    'aistudio_submit_task',
+    'anti_studio_submit_task',
     {
-      title: 'Submit AIStudio Task',
+      title: 'Submit Anti-Studio Task',
       description:
         'Queue and submit a previously prepared task to Google AI Studio. Supports priority ordering, follow-up thread continuation, and async polling.',
       inputSchema: SubmitTaskInputSchema,
@@ -277,7 +277,7 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
               );
               ctx.taskManager.completeTask(task.id, result);
             } catch (err) {
-              const bridgeErr = toAiStudioBridgeError(err);
+              const bridgeErr = toAntiStudioBridgeError(err);
               if (bridgeErr.code === 'TASK_CANCELLED') {
                 ctx.taskManager.cancelTask(task.id, bridgeErr.message);
               } else {
@@ -300,7 +300,7 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
             status: 'SUBMITTING',
             queuePosition: queued.position,
             message:
-              'Task queued for execution. Call aistudio_await_task to wait efficiently (or poll aistudio_get_task_status + aistudio_get_result).',
+              'Task queued for execution. Call anti_studio_await_task to wait efficiently (or poll anti_studio_get_task_status + anti_studio_get_result).',
           });
         }
 
@@ -349,9 +349,9 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
   );
 
   server.registerTool(
-    'aistudio_await_task',
+    'anti_studio_await_task',
     {
-      title: 'Await AIStudio Task Completion',
+      title: 'Await Anti-Studio Task Completion',
       description:
         'Wait up to timeout_ms (default 45s) for a running task to finish, returning immediately on completion with the compact result.',
       inputSchema: AwaitTaskInputSchema,
@@ -410,7 +410,7 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
               status: task.status,
               elapsedMs: Date.now() - startedAt,
               message:
-                'Task is still running; call aistudio_await_task again to continue waiting.',
+                'Task is still running; call anti_studio_await_task again to continue waiting.',
             });
           }
 
@@ -434,11 +434,11 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
   );
 
   server.registerTool(
-    'aistudio_cancel_task',
+    'anti_studio_cancel_task',
     {
-      title: 'Cancel AIStudio Task',
+      title: 'Cancel Anti-Studio Task',
       description:
-        'Cancel a queued, submitting, or generating AIStudio Bridge task (stopping live AI Studio generation if active).',
+        'Cancel a queued, submitting, or generating Anti-Studio Bridge task (stopping live AI Studio generation if active).',
       inputSchema: TaskIdInputSchema,
     },
     async ({ task_id }) => {
@@ -467,13 +467,13 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
         }
 
         if (task.status === 'COMPLETED' || task.status === 'CANCELLED') {
-          throw new AiStudioBridgeError(
+          throw new AntiStudioBridgeError(
             'INVALID_STATE_TRANSITION',
             `Cannot cancel task ${task_id} because it is already ${task.status}.`,
           );
         }
 
-        const cancelled = ctx.taskManager.cancelTask(task_id, 'Cancelled via aistudio_cancel_task');
+        const cancelled = ctx.taskManager.cancelTask(task_id, 'Cancelled via anti_studio_cancel_task');
         return jsonTextResult({
           cancelled: true,
           task_id: cancelled.id,
@@ -486,10 +486,10 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
   );
 
   server.registerTool(
-    'aistudio_get_task_status',
+    'anti_studio_get_task_status',
     {
-      title: 'Get AIStudio Task Status',
-      description: 'Retrieve the current execution status and metadata of a AIStudio Bridge task.',
+      title: 'Get Anti-Studio Task Status',
+      description: 'Retrieve the current execution status and metadata of an Anti-Studio Bridge task.',
       inputSchema: TaskIdInputSchema,
     },
     async ({ task_id }) => {
@@ -503,9 +503,9 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
   );
 
   server.registerTool(
-    'aistudio_get_result',
+    'anti_studio_get_result',
     {
-      title: 'Get AIStudio Task Result',
+      title: 'Get Anti-Studio Task Result',
       description: 'Retrieve a completed task response in compact (default) or full mode.',
       inputSchema: GetResultInputSchema,
     },
@@ -523,10 +523,10 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
   );
 
   server.registerTool(
-    'aistudio_list_tasks',
+    'anti_studio_list_tasks',
     {
-      title: 'List AIStudio Tasks',
-      description: 'List recent AIStudio Bridge tasks stored in local SQLite persistence.',
+      title: 'List Anti-Studio Tasks',
+      description: 'List recent Anti-Studio Bridge tasks stored in local SQLite persistence.',
       inputSchema: ListTasksInputSchema,
     },
     async ({ status, limit }) => {

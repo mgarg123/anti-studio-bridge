@@ -1,5 +1,5 @@
 import type { Locator, Page } from 'playwright';
-import { AiStudioBridgeError, createLogger, normalizeAiStudioToolbarGlue } from '@aistudio-bridge/shared';
+import { AntiStudioBridgeError, createLogger, normalizeAiStudioToolbarGlue } from '@anti-studio-bridge/shared';
 import {
   AI_STUDIO_SELECTORS,
   findFirstVisibleLocator,
@@ -35,7 +35,7 @@ export class ResponseExtractor {
         if (stopBtn) {
           await stopBtn.click().catch(() => undefined);
         }
-        throw new AiStudioBridgeError('TASK_CANCELLED', 'Task generation was cancelled by user.');
+        throw new AntiStudioBridgeError('TASK_CANCELLED', 'Task generation was cancelled by user.');
       }
 
       await this.checkForErrorBanner(page);
@@ -73,7 +73,7 @@ export class ResponseExtractor {
 
         if (stableCount >= 2) {
           if (isInlineErrorTurn(extracted.responseText)) {
-            throw new AiStudioBridgeError(
+            throw new AntiStudioBridgeError(
               'EXTRACTION_FAILED',
               `AI Studio returned an inline error instead of a model response: ${extracted.responseText}`,
               {
@@ -100,7 +100,7 @@ export class ResponseExtractor {
       await page.waitForTimeout(700);
     }
 
-    throw new AiStudioBridgeError(
+    throw new AntiStudioBridgeError(
       'GENERATION_TIMEOUT',
       `Timed out waiting for AI Studio generation completion after ${timeoutMs}ms.`,
     );
@@ -213,7 +213,7 @@ export class ResponseExtractor {
     }
     const text = (await errorLocator.innerText().catch(() => '')).trim();
     if (text && /error|quota|rate limit|failed|blocked|something went wrong/i.test(text)) {
-      throw new AiStudioBridgeError('EXTRACTION_FAILED', `AI Studio reported an error: ${text}`);
+      throw new AntiStudioBridgeError('EXTRACTION_FAILED', `AI Studio reported an error: ${text}`);
     }
   }
 }

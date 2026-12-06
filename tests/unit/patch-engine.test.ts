@@ -12,11 +12,11 @@ import {
   recountUnifiedDiff,
   rollbackPatch,
   runPostPatchVerification,
-} from '@aistudio-bridge/patch-engine';
-import { AiStudioBridgeError } from '@aistudio-bridge/shared';
+} from '@anti-studio-bridge/patch-engine';
+import { AntiStudioBridgeError } from '@anti-studio-bridge/shared';
 
 function initTempGitRepo(): { repoDir: string; patchesDir: string } {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aistudio-patch-test-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'anti-studio-patch-test-'));
   const repoDir = path.join(root, 'repo');
   const patchesDir = path.join(root, 'patches');
   fs.mkdirSync(path.join(repoDir, 'src'), { recursive: true });
@@ -89,7 +89,7 @@ describe('patch-engine', () => {
         patchesDir,
         approved: false,
       }),
-    ).toThrowError(AiStudioBridgeError);
+    ).toThrowError(AntiStudioBridgeError);
 
     // Apply with approval
     const applied = applyPatchSafely({
@@ -187,9 +187,9 @@ describe('patch-engine', () => {
         patchesDir,
         approved: true,
       }),
-    ).toThrowError(AiStudioBridgeError);
+    ).toThrowError(AntiStudioBridgeError);
 
-    expect(() => parseUnifiedDiff('')).toThrowError(AiStudioBridgeError);
+    expect(() => parseUnifiedDiff('')).toThrowError(AntiStudioBridgeError);
   });
 
   it('rejects symlink escapes and parses multi-file blank-line-separated and unfenced diffs', () => {
@@ -220,7 +220,7 @@ describe('patch-engine', () => {
         patchesDir,
         approved: true,
       }),
-    ).toThrowError(AiStudioBridgeError);
+    ).toThrowError(AntiStudioBridgeError);
     expect(fs.readFileSync(outsideFile, 'utf8')).toBe('original outside\n');
 
     // Multi-file diff with blank line separator + unfenced trailing prose
@@ -281,7 +281,7 @@ describe('patch-engine', () => {
         repositoryRoot: repoDir,
         npmScript: 'test; rm -rf /',
       }),
-    ).rejects.toThrowError(AiStudioBridgeError);
+    ).rejects.toThrowError(AntiStudioBridgeError);
   });
 
   it('converts multi-file JSON search/replace edits into exact unified diffs and does not truncate undercounted raw diffs', () => {

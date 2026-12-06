@@ -146,5 +146,5 @@
       "selected": false
     }
   ],
-  "notes": "Populated dynamically from the visible Google AI Studio interface via aistudio_list_models."
+  "notes": "Populated dynamically from the visible Google AI Studio interface via anti_studio_list_models."
 }

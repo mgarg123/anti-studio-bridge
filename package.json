@@ -1,5 +1,5 @@
 {
-  "name": "aistudio-bridge",
+  "name": "anti-studio-bridge",
   "version": "0.1.0",
   "description": "Local AI Engineering Delegation Platform bridging Antigravity IDE to Google AI Studio via Playwright and MCP",
   "license": "MIT",

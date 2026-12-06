@@ -1,25 +1,25 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import {
   ApplyPatchInputSchema,
-  AiStudioBridgeError,
+  AntiStudioBridgeError,
   PreviewPatchInputSchema,
   RollbackPatchInputSchema,
   VerifyPatchInputSchema,
-} from '@aistudio-bridge/shared';
+} from '@anti-studio-bridge/shared';
 import {
   applyPatchSafely,
   extractPatchFromResponse,
   previewPatch,
   rollbackPatch,
   runPostPatchVerification,
-} from '@aistudio-bridge/patch-engine';
+} from '@anti-studio-bridge/patch-engine';
 import { type AiStudioRuntimeContext, errorResult, jsonTextResult } from './tool-helpers.js';
 
 export function registerPatchTools(server: McpServer, ctx: AiStudioRuntimeContext): void {
   server.registerTool(
-    'aistudio_preview_patch',
+    'anti_studio_preview_patch',
     {
-      title: 'Preview AIStudio Patch',
+      title: 'Preview Anti-Studio Patch',
       description:
         'Extract and validate a proposed unified diff for a task without modifying any project files.',
       inputSchema: PreviewPatchInputSchema,
@@ -29,7 +29,7 @@ export function registerPatchTools(server: McpServer, ctx: AiStudioRuntimeContex
         const task = ctx.taskStore.getTaskOrThrow(input.task_id);
         const repoRoot = input.repository_root ?? task.repositoryRoot;
         if (!repoRoot) {
-          throw new AiStudioBridgeError(
+          throw new AntiStudioBridgeError(
             'INVALID_INPUT',
             'repository_root is required to preview and validate a patch.',
           );
@@ -59,9 +59,9 @@ export function registerPatchTools(server: McpServer, ctx: AiStudioRuntimeContex
   );
 
   server.registerTool(
-    'aistudio_apply_patch',
+    'anti_studio_apply_patch',
     {
-      title: 'Apply Approved AIStudio Patch',
+      title: 'Apply Approved Anti-Studio Patch',
       description:
         'Apply a validated unified diff to the repository ONLY after explicit user authorization (approved=true). Automatically creates a backup for rollback.',
       inputSchema: ApplyPatchInputSchema,
@@ -71,7 +71,7 @@ export function registerPatchTools(server: McpServer, ctx: AiStudioRuntimeContex
         const task = ctx.taskStore.getTaskOrThrow(input.task_id);
         const repoRoot = input.repository_root ?? task.repositoryRoot;
         if (!repoRoot) {
-          throw new AiStudioBridgeError(
+          throw new AntiStudioBridgeError(
             'INVALID_INPUT',
             'repository_root is required to apply a patch.',
           );
@@ -95,11 +95,11 @@ export function registerPatchTools(server: McpServer, ctx: AiStudioRuntimeContex
   );
 
   server.registerTool(
-    'aistudio_rollback_patch',
+    'anti_studio_rollback_patch',
     {
-      title: 'Rollback Applied AIStudio Patch',
+      title: 'Rollback Applied Anti-Studio Patch',
       description:
-        'Restore original file contents and remove newly created files from a previously applied AIStudio patch backup.',
+        'Restore original file contents and remove newly created files from a previously applied Anti-Studio patch backup.',
       inputSchema: RollbackPatchInputSchema,
     },
     async (input) => {
@@ -118,7 +118,7 @@ export function registerPatchTools(server: McpServer, ctx: AiStudioRuntimeContex
   );
 
   server.registerTool(
-    'aistudio_verify_patch',
+    'anti_studio_verify_patch',
     {
       title: 'Verify Repository Tests After Patch',
       description:

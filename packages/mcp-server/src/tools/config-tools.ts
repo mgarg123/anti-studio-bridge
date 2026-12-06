@@ -3,14 +3,14 @@ import {
   ManagePresetsInputSchema,
   ManageProfilesInputSchema,
   SetSettingsInputSchema,
-} from '@aistudio-bridge/shared';
+} from '@anti-studio-bridge/shared';
 import { type AiStudioRuntimeContext, errorResult, jsonTextResult } from './tool-helpers.js';
 
 export function registerConfigTools(server: McpServer, ctx: AiStudioRuntimeContext): void {
   server.registerTool(
-    'aistudio_get_settings',
+    'anti_studio_get_settings',
     {
-      title: 'Get AIStudio Settings',
+      title: 'Get Anti-Studio Settings',
       description:
         'Retrieve current model, thinking level, system instruction profile IDs, and configuration presets.',
     },
@@ -40,11 +40,11 @@ export function registerConfigTools(server: McpServer, ctx: AiStudioRuntimeConte
   );
 
   server.registerTool(
-    'aistudio_set_settings',
+    'anti_studio_set_settings',
     {
-      title: 'Set AIStudio Settings',
+      title: 'Set Anti-Studio Settings',
       description:
-        'Update AIStudio Bridge model selection, thinking level, system instruction profile, preset, or tool/advanced settings.',
+        'Update Anti-Studio Bridge model selection, thinking level, system instruction profile, preset, or tool/advanced settings.',
       inputSchema: SetSettingsInputSchema,
     },
     async (input) => {
@@ -83,7 +83,7 @@ export function registerConfigTools(server: McpServer, ctx: AiStudioRuntimeConte
   );
 
   server.registerTool(
-    'aistudio_manage_profiles',
+    'anti_studio_manage_profiles',
     {
       title: 'Manage System Instruction Profiles',
       description:
@@ -122,7 +122,7 @@ export function registerConfigTools(server: McpServer, ctx: AiStudioRuntimeConte
   );
 
   server.registerTool(
-    'aistudio_manage_presets',
+    'anti_studio_manage_presets',
     {
       title: 'Manage Configuration Presets',
       description:

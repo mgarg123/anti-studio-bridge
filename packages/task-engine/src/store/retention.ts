@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { AiStudioBridgeError, type AiStudioPaths, resolveSafeSubpath } from '@aistudio-bridge/shared';
+import { AntiStudioBridgeError, type AntiStudioPaths, resolveSafeSubpath } from '@anti-studio-bridge/shared';
 import type { TaskStore } from './sqlite.js';
 
 export interface DeleteTaskResult {
@@ -24,16 +24,16 @@ export interface PruneTasksResult {
 
 export function deleteTaskAndArtifacts(
   taskStore: TaskStore,
-  paths: AiStudioPaths,
+  paths: AntiStudioPaths,
   taskId: string,
 ): DeleteTaskResult {
   if (!/^[a-zA-Z0-9_-]+$/.test(taskId)) {
-    throw new AiStudioBridgeError('INVALID_INPUT', `Invalid task ID format: ${taskId}`);
+    throw new AntiStudioBridgeError('INVALID_INPUT', `Invalid task ID format: ${taskId}`);
   }
 
   const task = taskStore.getTaskOrThrow(taskId);
   if (task.status === 'SUBMITTING' || task.status === 'THINKING' || task.status === 'GENERATING') {
-    throw new AiStudioBridgeError(
+    throw new AntiStudioBridgeError(
       'INVALID_STATE_TRANSITION',
       `Cannot delete active task ${taskId} (${task.status}). Cancel it first.`,
     );
@@ -74,7 +74,7 @@ export function deleteTaskAndArtifacts(
 
 export function pruneOldTasks(
   taskStore: TaskStore,
-  paths: AiStudioPaths,
+  paths: AntiStudioPaths,
   options: PruneTasksOptions,
 ): PruneTasksResult {
   const cutoffIso = new Date(
@@ -110,7 +110,7 @@ export function pruneOldTasks(
   };
 }
 
-export function getArtifactDirectoryDiskSummary(paths: AiStudioPaths): {
+export function getArtifactDirectoryDiskSummary(paths: AntiStudioPaths): {
   tasksCount: number;
   patchesCount: number;
 } {

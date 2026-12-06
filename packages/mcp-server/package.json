@@ -1,11 +1,11 @@
 {
-  "name": "@aistudio-bridge/mcp-server",
+  "name": "@anti-studio-bridge/mcp-server",
   "version": "0.1.0",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "bin": {
-    "aistudio-bridge-mcp": "./dist/index.js"
+    "anti-studio-bridge-mcp": "./dist/index.js"
   },
   "exports": {
     ".": {
@@ -18,10 +18,10 @@
   },
   "dependencies": {
     "@modelcontextprotocol/server": "^2.4.0",
-    "@aistudio-bridge/browser": "*",
-    "@aistudio-bridge/patch-engine": "*",
-    "@aistudio-bridge/shared": "*",
-    "@aistudio-bridge/task-engine": "*",
+    "@anti-studio-bridge/browser": "*",
+    "@anti-studio-bridge/patch-engine": "*",
+    "@anti-studio-bridge/shared": "*",
+    "@anti-studio-bridge/task-engine": "*",
     "zod": "^4.6.7"
   }
 }

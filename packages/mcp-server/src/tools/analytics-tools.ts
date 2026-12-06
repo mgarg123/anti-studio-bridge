@@ -1,18 +1,18 @@
 import type { McpServer } from '@modelcontextprotocol/server';
-import { AnalyticsInputSchema, PruneTasksInputSchema } from '@aistudio-bridge/shared';
+import { AnalyticsInputSchema, PruneTasksInputSchema } from '@anti-studio-bridge/shared';
 import {
   buildAnalyticsReport,
   deleteTaskAndArtifacts,
   getArtifactDirectoryDiskSummary,
   pruneOldTasks,
-} from '@aistudio-bridge/task-engine';
+} from '@anti-studio-bridge/task-engine';
 import { type AiStudioRuntimeContext, errorResult, jsonTextResult } from './tool-helpers.js';
 
 export function registerAnalyticsTools(server: McpServer, ctx: AiStudioRuntimeContext): void {
   server.registerTool(
-    'aistudio_analytics',
+    'anti_studio_analytics',
     {
-      title: 'AIStudio Bridge Usage & Quota Analytics',
+      title: 'Anti-Studio Bridge Usage & Quota Analytics',
       description:
         'Retrieve local SQLite telemetry: task counts, model usage, error rates, and estimated Antigravity quota savings.',
       inputSchema: AnalyticsInputSchema,
@@ -29,9 +29,9 @@ export function registerAnalyticsTools(server: McpServer, ctx: AiStudioRuntimeCo
   );
 
   server.registerTool(
-    'aistudio_prune_tasks',
+    'anti_studio_prune_tasks',
     {
-      title: 'Delete or Prune AIStudio Tasks',
+      title: 'Delete or Prune Anti-Studio Tasks',
       description:
         'Delete a single task by ID or prune old completed/failed tasks and their artifacts (dry_run=true by default).',
       inputSchema: PruneTasksInputSchema,

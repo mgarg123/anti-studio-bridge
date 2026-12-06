@@ -1,5 +1,5 @@
 {
-  "name": "@aistudio-bridge/browser",
+  "name": "@anti-studio-bridge/browser",
   "version": "0.1.0",
   "type": "module",
   "main": "./dist/index.js",
@@ -14,7 +14,7 @@
     "build": "tsc -b"
   },
   "dependencies": {
-    "@aistudio-bridge/shared": "*",
+    "@anti-studio-bridge/shared": "*",
     "playwright": "^1.65.2",
     "zod": "^4.6.7"
   }

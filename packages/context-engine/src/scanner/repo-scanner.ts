@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { AiStudioBridgeError } from '@aistudio-bridge/shared';
+import { AntiStudioBridgeError } from '@anti-studio-bridge/shared';
 import { PathFilter, normalizeRelPath } from '../filtering/exclusions.js';
 
 export interface ScannedFile {
@@ -35,7 +35,7 @@ export class RepositoryScanner {
   } {
     const resolvedRoot = path.resolve(this.repositoryRoot);
     if (!fs.existsSync(resolvedRoot) || !fs.statSync(resolvedRoot).isDirectory()) {
-      throw new AiStudioBridgeError(
+      throw new AntiStudioBridgeError(
         'NOT_FOUND',
         `Repository root does not exist or is not a directory: ${this.repositoryRoot}`,
       );
@@ -116,7 +116,7 @@ export class RepositoryScanner {
       }
       const absInc = path.resolve(resolvedRoot, incRel);
       if (!isInsideRoot(resolvedRoot, absInc)) {
-        throw new AiStudioBridgeError(
+        throw new AntiStudioBridgeError(
           'PATH_TRAVERSAL',
           `Included file escapes repository root: ${rawInc}`,
         );

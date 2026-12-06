@@ -1,13 +1,13 @@
 import { ResourceTemplate, type McpServer } from '@modelcontextprotocol/server';
-import { buildAnalyticsReport, getArtifactDirectoryDiskSummary } from '@aistudio-bridge/task-engine';
+import { buildAnalyticsReport, getArtifactDirectoryDiskSummary } from '@anti-studio-bridge/task-engine';
 import type { AiStudioRuntimeContext } from '../tools/tool-helpers.js';
 
 export function registerAiStudioResources(server: McpServer, ctx: AiStudioRuntimeContext): void {
   server.registerResource(
     'analytics-summary',
-    'aistudio://analytics/summary',
+    'anti-studio://analytics/summary',
     {
-      title: 'AIStudio Bridge Analytics Summary',
+      title: 'Anti-Studio Bridge Analytics Summary',
       description: 'Local task usage telemetry, error breakdown, and estimated quota savings.',
       mimeType: 'application/json',
     },
@@ -28,9 +28,9 @@ export function registerAiStudioResources(server: McpServer, ctx: AiStudioRuntim
 
   server.registerResource(
     'task-response',
-    new ResourceTemplate('aistudio://tasks/{taskId}/response', { list: undefined }),
+    new ResourceTemplate('anti-studio://tasks/{taskId}/response', { list: undefined }),
     {
-      title: 'AIStudio Task Full Response',
+      title: 'Anti-Studio Task Full Response',
       description: 'Full markdown response produced by the selected AI Studio model.',
       mimeType: 'text/markdown',
     },
@@ -52,9 +52,9 @@ export function registerAiStudioResources(server: McpServer, ctx: AiStudioRuntim
 
   server.registerResource(
     'task-patch',
-    new ResourceTemplate('aistudio://tasks/{taskId}/patch', { list: undefined }),
+    new ResourceTemplate('anti-studio://tasks/{taskId}/patch', { list: undefined }),
     {
-      title: 'AIStudio Task Patch',
+      title: 'Anti-Studio Task Patch',
       description: 'Unified diff patch extracted from the AI Studio response.',
       mimeType: 'text/x-diff',
     },
@@ -76,9 +76,9 @@ export function registerAiStudioResources(server: McpServer, ctx: AiStudioRuntim
 
   server.registerResource(
     'task-manifest',
-    new ResourceTemplate('aistudio://tasks/{taskId}/manifest', { list: undefined }),
+    new ResourceTemplate('anti-studio://tasks/{taskId}/manifest', { list: undefined }),
     {
-      title: 'AIStudio Task Context Manifest',
+      title: 'Anti-Studio Task Context Manifest',
       description: 'JSON manifest of files, line counts, and estimated tokens prepared for the task.',
       mimeType: 'application/json',
     },

@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import type { ErrorCode } from '@aistudio-bridge/shared';
+import type { ErrorCode } from '@anti-studio-bridge/shared';
 
 export type BrokerMethod =
   | 'ping'
@@ -62,12 +62,12 @@ export function hashProfileDir(profileDir: string): string {
 export function resolveBrokerSocketPath(profileDir: string): string {
   const hash = hashProfileDir(profileDir);
   if (process.platform === 'win32') {
-    return `\\\\.\\pipe\\aistudio-bridge-broker-${hash}`;
+    return `\\\\.\\pipe\\anti-studio-bridge-broker-${hash}`;
   }
-  return path.join(os.tmpdir(), `aistudio-bridge-broker-${hash}.sock`);
+  return path.join(os.tmpdir(), `anti-studio-bridge-broker-${hash}.sock`);
 }
 
 export function resolveBrokerLockPath(profileDir: string): string {
   const hash = hashProfileDir(profileDir);
-  return path.join(os.tmpdir(), `aistudio-bridge-broker-${hash}.lock`);
+  return path.join(os.tmpdir(), `anti-studio-bridge-broker-${hash}.lock`);
 }

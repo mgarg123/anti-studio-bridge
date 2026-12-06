@@ -1,14 +1,14 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { ContextEngine } from '@aistudio-bridge/context-engine';
+import { ContextEngine } from '@anti-studio-bridge/context-engine';
 import {
   type ContextManifest,
   type GenerationResult,
-  AiStudioBridgeError,
+  AntiStudioBridgeError,
   type TaskError,
   type TaskRecord,
   type TaskType,
-} from '@aistudio-bridge/shared';
+} from '@anti-studio-bridge/shared';
 import type { TaskArtifactStore } from '../store/artifacts.js';
 import type { SettingsStore } from '../store/settings-store.js';
 import type { TaskStore } from '../store/sqlite.js';
@@ -163,14 +163,14 @@ export class TaskManager {
     const task = this.taskStore.getTaskOrThrow(taskId);
 
     if (task.status === 'SUBMITTING' || task.status === 'THINKING' || task.status === 'GENERATING') {
-      throw new AiStudioBridgeError(
+      throw new AntiStudioBridgeError(
         'DUPLICATE_SUBMISSION',
         `Task ${taskId} is already in progress (${task.status})`,
       );
     }
 
     if (task.status === 'COMPLETED' && !forceResubmit) {
-      throw new AiStudioBridgeError(
+      throw new AntiStudioBridgeError(
         'DUPLICATE_SUBMISSION',
         `Task ${taskId} is already COMPLETED. Pass force_resubmit=true or prepare a new task.`,
       );
@@ -179,7 +179,7 @@ export class TaskManager {
     if (!forceResubmit && task.submissionHash) {
       const prior = this.taskStore.findCompletedBySubmissionHash(task.submissionHash);
       if (prior && prior.id !== task.id) {
-        throw new AiStudioBridgeError(
+        throw new AntiStudioBridgeError(
           'DUPLICATE_SUBMISSION',
           `An identical task (${prior.id}) has already completed. Pass force_resubmit=true to run anyway.`,
           { details: { existingTaskId: prior.id } },

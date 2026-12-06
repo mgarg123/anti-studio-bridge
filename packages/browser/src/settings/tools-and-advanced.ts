@@ -4,11 +4,11 @@ import {
   type AppliedBrowserSettings,
   type DiscoveredRunSettings,
   type DiscoveredToolCapability,
-  AiStudioBridgeError,
+  AntiStudioBridgeError,
   type ToolKey,
   type ToolToggles,
   createLogger,
-} from '@aistudio-bridge/shared';
+} from '@anti-studio-bridge/shared';
 import { AI_STUDIO_SELECTORS, findFirstVisibleLocator } from '../ai-studio/selectors.js';
 import {
   ensureRunSettingsOpen,
@@ -206,7 +206,7 @@ export class ToolsAndAdvancedManager {
       );
       if (!toggle) {
         if (targetState) {
-          throw new AiStudioBridgeError(
+          throw new AntiStudioBridgeError(
             'SETTING_UNAVAILABLE',
             `Tool "${key}" is not available for the selected model.`,
             { details: { tool: key, desiredState: targetState } },
@@ -224,7 +224,7 @@ export class ToolsAndAdvancedManager {
       }
 
       if (await toggle.isDisabled().catch(() => false)) {
-        throw new AiStudioBridgeError(
+        throw new AntiStudioBridgeError(
           'SETTING_UNAVAILABLE',
           `Tool "${key}" is disabled for the selected model and cannot be set to ${targetState}.`,
           { details: { tool: key, desiredState: targetState, currentChecked } },
@@ -238,7 +238,7 @@ export class ToolsAndAdvancedManager {
       const verifiedChecked =
         (await toggle.getAttribute('aria-checked').catch(() => 'false')) === 'true';
       if (verifiedChecked !== targetState) {
-        throw new AiStudioBridgeError(
+        throw new AntiStudioBridgeError(
           'SETTING_UNAVAILABLE',
           `Failed to verify tool "${key}" state: expected ${targetState}, observed ${verifiedChecked}.`,
         );
@@ -276,7 +276,7 @@ export class ToolsAndAdvancedManager {
         400,
       );
       if (!tempControl) {
-        throw new AiStudioBridgeError(
+        throw new AntiStudioBridgeError(
           'SETTING_UNAVAILABLE',
           'Temperature control is not exposed by the selected model in Google AI Studio.',
           { details: { requestedTemperature: advanced.temperature } },
@@ -294,7 +294,7 @@ export class ToolsAndAdvancedManager {
         800,
       );
       if (!mediaSelect) {
-        throw new AiStudioBridgeError(
+        throw new AntiStudioBridgeError(
           'SETTING_UNAVAILABLE',
           'Media resolution setting is not available for the selected model.',
         );
@@ -310,7 +310,7 @@ export class ToolsAndAdvancedManager {
         .first();
       if (!(await match.isVisible().catch(() => false))) {
         await page.keyboard.press('Escape').catch(() => undefined);
-        throw new AiStudioBridgeError(
+        throw new AntiStudioBridgeError(
           'SETTING_UNAVAILABLE',
           `Media resolution "${advanced.mediaResolution}" is not available. Options: ${available.join(', ') || 'none'}`,
           { details: { requested: advanced.mediaResolution, available } },
@@ -328,7 +328,7 @@ export class ToolsAndAdvancedManager {
         800,
       );
       if (!tokensInput) {
-        throw new AiStudioBridgeError(
+        throw new AntiStudioBridgeError(
           'SETTING_UNAVAILABLE',
           'Maximum output tokens setting is not available for the selected model.',
         );
@@ -347,7 +347,7 @@ export class ToolsAndAdvancedManager {
         800,
       );
       if (!stopInput) {
-        throw new AiStudioBridgeError(
+        throw new AntiStudioBridgeError(
           'SETTING_UNAVAILABLE',
           'Stop sequences input is not available for the selected model.',
         );
@@ -376,7 +376,7 @@ export class ToolsAndAdvancedManager {
         800,
       );
       if (!safetyBtn) {
-        throw new AiStudioBridgeError(
+        throw new AntiStudioBridgeError(
           'SETTING_UNAVAILABLE',
           'Safety settings control is not available for the selected model.',
         );
@@ -391,7 +391,7 @@ export class ToolsAndAdvancedManager {
             .locator(`.cdk-overlay-container input[aria-label*="${category}" i]`)
             .first();
           if (!(await slider.isVisible().catch(() => false))) {
-            throw new AiStudioBridgeError(
+            throw new AntiStudioBridgeError(
               'SETTING_UNAVAILABLE',
               `Safety category "${category}" not found in Run safety settings dialog.`,
             );

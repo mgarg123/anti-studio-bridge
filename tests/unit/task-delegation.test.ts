@@ -2,12 +2,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { AiStudioBridgeError } from '@aistudio-bridge/shared';
+import { AntiStudioBridgeError } from '@anti-studio-bridge/shared';
 import {
   TaskExecutionQueue,
   planTaskDeterministically,
   routeTaskDeterministically,
-} from '@aistudio-bridge/task-engine';
+} from '@anti-studio-bridge/task-engine';
 
 describe('Phase 8 intelligent task delegation', () => {
   const dirs: string[] = [];
@@ -45,7 +45,7 @@ describe('Phase 8 intelligent task delegation', () => {
   });
 
   it('plans oversized multi-package tasks into sequential sub-tasks', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aistudio-plan-test-'));
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'anti-studio-plan-test-'));
     dirs.push(root);
 
     fs.mkdirSync(path.join(root, 'packages/alpha/src'), { recursive: true });
@@ -110,7 +110,7 @@ describe('Phase 8 intelligent task delegation', () => {
 
     expect(queue.getSnapshot().totalQueued).toBe(3);
     expect(queue.cancel('task_cancel')).toBe('cancelled_queued');
-    await expect(toCancel.promise).rejects.toThrowError(AiStudioBridgeError);
+    await expect(toCancel.promise).rejects.toThrowError(AntiStudioBridgeError);
 
     releaseFirst();
     await expect(first.promise).resolves.toBe('done_1');
@@ -135,7 +135,7 @@ describe('Phase 8 intelligent task delegation', () => {
     });
 
     const queued = queue.enqueue('queued_2', async () => 'should_not_run');
-    const queuedExpectation = expect(queued.promise).rejects.toThrowError(AiStudioBridgeError);
+    const queuedExpectation = expect(queued.promise).rejects.toThrowError(AntiStudioBridgeError);
 
     // Yield one microtask so pump() invokes active_1's runner
     await Promise.resolve();

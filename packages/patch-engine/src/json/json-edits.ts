@@ -1,10 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  AiStudioBridgeError,
+  AntiStudioBridgeError,
   assertRealpathWithinBase,
   normalizeAiStudioToolbarGlue,
-} from '@aistudio-bridge/shared';
+} from '@anti-studio-bridge/shared';
 import { z } from 'zod';
 import { splitLinesPreservingStructure } from '../validator/patch-validator.js';
 
@@ -187,7 +187,7 @@ export function buildUnifiedDiffFromJsonPatch(
 ): string {
   const resolvedRoot = path.resolve(repositoryRoot);
   if (!fs.existsSync(resolvedRoot) || !fs.statSync(resolvedRoot).isDirectory()) {
-    throw new AiStudioBridgeError('NOT_FOUND', `Repository root does not exist: ${repositoryRoot}`);
+    throw new AntiStudioBridgeError('NOT_FOUND', `Repository root does not exist: ${repositoryRoot}`);
   }
 
   const fileDiffs: string[] = [];
@@ -195,10 +195,10 @@ export function buildUnifiedDiffFromJsonPatch(
   for (const entry of jsonPatch.files) {
     const relPath = entry.path.replace(/\\/g, '/').replace(/^\.\//, '');
     if (!relPath || relPath === '/dev/null') {
-      throw new AiStudioBridgeError('INVALID_INPUT', `Invalid target path in JSON patch: "${entry.path}"`);
+      throw new AntiStudioBridgeError('INVALID_INPUT', `Invalid target path in JSON patch: "${entry.path}"`);
     }
     if (FORBIDDEN_JSON_TARGETS.some((re) => re.test(relPath))) {
-      throw new AiStudioBridgeError(
+      throw new AntiStudioBridgeError(
         'PATH_TRAVERSAL',
         `Refusing to modify protected/sensitive path: ${relPath}`,
       );
@@ -215,7 +215,7 @@ export function buildUnifiedDiffFromJsonPatch(
 
     if (entry.mode === 'delete') {
       if (!exists || originalContent === null) {
-        throw new AiStudioBridgeError(
+        throw new AntiStudioBridgeError(
           'NOT_FOUND',
           `Cannot delete "${relPath}" because it does not exist.`,
         );
@@ -225,7 +225,7 @@ export function buildUnifiedDiffFromJsonPatch(
       newHeader = '/dev/null';
     } else if (entry.mode === 'create') {
       if (exists) {
-        throw new AiStudioBridgeError(
+        throw new AntiStudioBridgeError(
           'INVALID_INPUT',
           `Cannot create "${relPath}" because it already exists. Use mode "edit" or "overwrite".`,
         );
@@ -237,7 +237,7 @@ export function buildUnifiedDiffFromJsonPatch(
     } else if (entry.mode === 'overwrite') {
       const nextContent = entry.full_content ?? entry.content;
       if (nextContent === undefined) {
-        throw new AiStudioBridgeError(
+        throw new AntiStudioBridgeError(
           'INVALID_INPUT',
           `JSON patch entry for "${relPath}" with mode "overwrite" requires "content" or "full_content".`,
         );
@@ -252,14 +252,14 @@ export function buildUnifiedDiffFromJsonPatch(
     } else {
       // mode: 'edit' | 'patch'
       if (!exists || originalContent === null) {
-        throw new AiStudioBridgeError(
+        throw new AntiStudioBridgeError(
           'NOT_FOUND',
           `Cannot edit "${relPath}" because it does not exist. Use mode "create" or "overwrite".`,
         );
       }
       const edits = entry.edits ?? [];
       if (edits.length === 0) {
-        throw new AiStudioBridgeError(
+        throw new AntiStudioBridgeError(
           'INVALID_INPUT',
           `JSON patch entry for "${relPath}" with mode "${entry.mode}" must include non-empty "edits".`,
         );
@@ -277,7 +277,7 @@ export function buildUnifiedDiffFromJsonPatch(
   }
 
   if (fileDiffs.length === 0) {
-    throw new AiStudioBridgeError(
+    throw new AntiStudioBridgeError(
       'INVALID_INPUT',
       'JSON patch produced no file changes relative to current disk contents.',
     );
@@ -315,7 +315,7 @@ function applySearchReplaceEdits(
     }
 
     const snippet = target.split('\n')[0]?.slice(0, 80) ?? '';
-    throw new AiStudioBridgeError(
+    throw new AntiStudioBridgeError(
       'INVALID_INPUT',
       `Edit #${idx + 1} target not found in ${relPath} (starts with: ${JSON.stringify(snippet)}).`,
     );

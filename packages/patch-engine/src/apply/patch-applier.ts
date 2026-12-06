@@ -1,11 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  AiStudioBridgeError,
+  AntiStudioBridgeError,
   assertRealpathWithinBase,
   ensureDirExists,
   resolveSafeSubpath,
-} from '@aistudio-bridge/shared';
+} from '@anti-studio-bridge/shared';
 import { parseUnifiedDiff, repairHunkCounts } from '../parser/diff-parser.js';
 import {
   applyHunksInMemory,
@@ -56,11 +56,11 @@ export interface RollbackPatchResult {
 
 export function applyPatchSafely(options: ApplyPatchOptions): ApplyPatchResult {
   if (!options.approved) {
-    throw new AiStudioBridgeError(
+    throw new AntiStudioBridgeError(
       'INVALID_INPUT',
       'Patch application requires explicit user authorization (approved=true).',
       {
-        remediation: 'Inspect the patch with aistudio_preview_patch and pass approved=true after user approval.',
+        remediation: 'Inspect the patch with anti_studio_preview_patch and pass approved=true after user approval.',
       },
     );
   }
@@ -73,7 +73,7 @@ export function applyPatchSafely(options: ApplyPatchOptions): ApplyPatchResult {
   });
 
   if (!validation.valid) {
-    throw new AiStudioBridgeError(
+    throw new AntiStudioBridgeError(
       'INVALID_INPUT',
       `Patch validation failed: ${validation.issues.map((i) => `${i.filePath}: ${i.message}`).join('; ')}`,
       {
@@ -97,7 +97,7 @@ export function applyPatchSafely(options: ApplyPatchOptions): ApplyPatchResult {
   for (const filePatch of parsed.files) {
     const absTarget = validation.resolvedTargets.get(filePatch.targetPath);
     if (!absTarget) {
-      throw new AiStudioBridgeError(
+      throw new AntiStudioBridgeError(
         'INTERNAL_ERROR',
         `Missing resolved target path for ${filePatch.targetPath}`,
       );
@@ -169,7 +169,7 @@ export function applyPatchSafely(options: ApplyPatchOptions): ApplyPatchResult {
   } catch (err) {
     // Rollback partial writes immediately
     restoreFromBackupManifest(backupManifest);
-    throw new AiStudioBridgeError(
+    throw new AntiStudioBridgeError(
       'INTERNAL_ERROR',
       `Failed while applying patch; rolled back partial changes: ${err instanceof Error ? err.message : String(err)}`,
       { cause: err },
@@ -195,7 +195,7 @@ export function rollbackPatch(
   const backupDir = resolveSafeSubpath(patchesDir, `${taskId}.backup`);
   const backupManifestPath = path.join(backupDir, 'backup-manifest.json');
   if (!fs.existsSync(backupManifestPath)) {
-    throw new AiStudioBridgeError(
+    throw new AntiStudioBridgeError(
       'NOT_FOUND',
       `No backup manifest found for task ${taskId} at ${backupManifestPath}`,
     );

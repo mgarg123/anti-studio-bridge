@@ -1,5 +1,5 @@
 import path from 'node:path';
-import type { TaskType } from '@aistudio-bridge/shared';
+import type { TaskType } from '@anti-studio-bridge/shared';
 import type { DependencyGraph } from '../dependency/dependency-graph.js';
 import type { ScannedFile } from '../scanner/repo-scanner.js';
 import { normalizeRelPath } from '../filtering/exclusions.js';

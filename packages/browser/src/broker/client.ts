@@ -11,11 +11,11 @@ import {
   type DiscoveredModel,
   type DiscoveredRunSettings,
   type GenerationResult,
-  AiStudioBridgeError,
+  AntiStudioBridgeError,
   type ThinkingLevel,
   type ToolToggles,
   createLogger,
-} from '@aistudio-bridge/shared';
+} from '@anti-studio-bridge/shared';
 import {
   type AiStudioBrowserClient,
   AiStudioClient,
@@ -186,7 +186,7 @@ export class BrokerBrowserClient implements AiStudioBrowserClient {
             stdio: 'ignore',
             env: {
               ...process.env,
-              AISTUDIO_BROKER_CONFIG_B64: configB64,
+              ANTI_STUDIO_BROKER_CONFIG_B64: configB64,
             },
           });
           child.unref();
@@ -201,7 +201,7 @@ export class BrokerBrowserClient implements AiStudioBrowserClient {
             }
           }
 
-          throw new AiStudioBridgeError(
+          throw new AntiStudioBridgeError(
             'BROWSER_NOT_AVAILABLE',
             'Timed out waiting for shared browser broker daemon to start.',
           );
@@ -223,7 +223,7 @@ export class BrokerBrowserClient implements AiStudioBrowserClient {
     },
   ): Promise<T> {
     if (options?.signal?.aborted) {
-      throw new AiStudioBridgeError('TASK_CANCELLED', 'Task was cancelled before contacting browser broker.');
+      throw new AntiStudioBridgeError('TASK_CANCELLED', 'Task was cancelled before contacting browser broker.');
     }
 
     const socket =
@@ -247,7 +247,7 @@ export class BrokerBrowserClient implements AiStudioBrowserClient {
         }
         settled = true;
         cleanup();
-        reject(new AiStudioBridgeError('TASK_CANCELLED', 'Task was cancelled by caller.'));
+        reject(new AntiStudioBridgeError('TASK_CANCELLED', 'Task was cancelled by caller.'));
       };
 
       options?.signal?.addEventListener('abort', onAbort, { once: true });
@@ -289,7 +289,7 @@ export class BrokerBrowserClient implements AiStudioBrowserClient {
             settled = true;
             cleanup();
             reject(
-              new AiStudioBridgeError(msg.error.code, msg.error.message, {
+              new AntiStudioBridgeError(msg.error.code, msg.error.message, {
                 details: msg.error.details,
                 remediation: msg.error.remediation,
               }),
@@ -306,7 +306,7 @@ export class BrokerBrowserClient implements AiStudioBrowserClient {
         settled = true;
         cleanup();
         reject(
-          new AiStudioBridgeError(
+          new AntiStudioBridgeError(
             'BROWSER_NOT_AVAILABLE',
             `Browser broker connection failed: ${err.message}`,
             { cause: err },
@@ -319,7 +319,7 @@ export class BrokerBrowserClient implements AiStudioBrowserClient {
           settled = true;
           cleanup();
           reject(
-            new AiStudioBridgeError(
+            new AntiStudioBridgeError(
               'BROWSER_NOT_AVAILABLE',
               'Browser broker connection closed unexpectedly.',
             ),
@@ -336,7 +336,7 @@ export function createBrowserClient(
   sessionOptions: BrowserSessionOptions,
   aiStudioUrl?: string,
 ): AiStudioBrowserClient {
-  if (process.env['AISTUDIO_DISABLE_BROKER'] === '1') {
+  if (process.env['ANTI_STUDIO_DISABLE_BROKER'] === '1') {
     return new AiStudioClient(sessionOptions, aiStudioUrl);
   }
   const daemonEntry = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'daemon.js');

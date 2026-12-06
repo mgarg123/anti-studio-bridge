@@ -4,7 +4,7 @@ import {
   type ContextManifest,
   type TaskType,
   redactSensitiveText,
-} from '@aistudio-bridge/shared';
+} from '@anti-studio-bridge/shared';
 import { buildDependencyGraph } from '../dependency/dependency-graph.js';
 import { formatNumberedLines, sliceLargeSourceFile } from '../dependency/ts-ast.js';
 import { type RankedFile, extractKeywords, rankFiles } from '../discovery/ranker.js';

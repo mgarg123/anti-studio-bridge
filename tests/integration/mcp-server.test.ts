@@ -5,18 +5,18 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 describe('MCP stdio server smoke test', () => {
-  it('starts over stdio, handles initialize, lists aistudio_* tools, and runs aistudio_prepare_task', async () => {
+  it('starts over stdio, handles initialize, lists anti_studio_* tools, and runs anti_studio_prepare_task', async () => {
     const serverEntry = path.resolve(process.cwd(), 'packages/mcp-server/dist/index.js');
     expect(fs.existsSync(serverEntry)).toBe(true);
 
-    const tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aistudio-mcp-test-'));
+    const tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'anti-studio-mcp-test-'));
 
     const child = spawn(process.execPath, [serverEntry], {
       env: {
         ...process.env,
-        AISTUDIO_BRIDGE_HOME: process.cwd(),
-        AISTUDIO_DATA_DIR: tmpDataDir,
-        AISTUDIO_LOG_LEVEL: 'error',
+        ANTI_STUDIO_BRIDGE_HOME: process.cwd(),
+        ANTI_STUDIO_DATA_DIR: tmpDataDir,
+        ANTI_STUDIO_LOG_LEVEL: 'error',
       },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
@@ -62,32 +62,32 @@ describe('MCP stdio server smoke test', () => {
         result?: { tools?: Array<{ name: string }> };
       };
       const toolNames = (toolsResp.result?.tools ?? []).map((t) => t.name);
-      expect(toolNames).toContain('aistudio_status');
-      expect(toolNames).toContain('aistudio_list_models');
-      expect(toolNames).toContain('aistudio_discover_settings');
-      expect(toolNames).toContain('aistudio_manage_profiles');
-      expect(toolNames).toContain('aistudio_manage_presets');
-      expect(toolNames).toContain('aistudio_route_task');
-      expect(toolNames).toContain('aistudio_plan_task');
-      expect(toolNames).toContain('aistudio_prepare_task');
-      expect(toolNames).toContain('aistudio_inspect_context');
-      expect(toolNames).toContain('aistudio_submit_task');
-      expect(toolNames).toContain('aistudio_await_task');
-      expect(toolNames).toContain('aistudio_cancel_task');
-      expect(toolNames).toContain('aistudio_preview_patch');
-      expect(toolNames).toContain('aistudio_apply_patch');
-      expect(toolNames).toContain('aistudio_rollback_patch');
-      expect(toolNames).toContain('aistudio_verify_patch');
-      expect(toolNames).toContain('aistudio_analytics');
-      expect(toolNames).toContain('aistudio_prune_tasks');
+      expect(toolNames).toContain('anti_studio_status');
+      expect(toolNames).toContain('anti_studio_list_models');
+      expect(toolNames).toContain('anti_studio_discover_settings');
+      expect(toolNames).toContain('anti_studio_manage_profiles');
+      expect(toolNames).toContain('anti_studio_manage_presets');
+      expect(toolNames).toContain('anti_studio_route_task');
+      expect(toolNames).toContain('anti_studio_plan_task');
+      expect(toolNames).toContain('anti_studio_prepare_task');
+      expect(toolNames).toContain('anti_studio_inspect_context');
+      expect(toolNames).toContain('anti_studio_submit_task');
+      expect(toolNames).toContain('anti_studio_await_task');
+      expect(toolNames).toContain('anti_studio_cancel_task');
+      expect(toolNames).toContain('anti_studio_preview_patch');
+      expect(toolNames).toContain('anti_studio_apply_patch');
+      expect(toolNames).toContain('anti_studio_rollback_patch');
+      expect(toolNames).toContain('anti_studio_verify_patch');
+      expect(toolNames).toContain('anti_studio_analytics');
+      expect(toolNames).toContain('anti_studio_prune_tasks');
 
-      // Test aistudio_manage_profiles create + list
+      // Test anti_studio_manage_profiles create + list
       send({
         jsonrpc: '2.0',
         id: 21,
         method: 'tools/call',
         params: {
-          name: 'aistudio_manage_profiles',
+          name: 'anti_studio_manage_profiles',
           arguments: {
             action: 'create',
             id: 'custom-qa',
@@ -108,7 +108,7 @@ describe('MCP stdio server smoke test', () => {
         id: 3,
         method: 'tools/call',
         params: {
-          name: 'aistudio_prepare_task',
+          name: 'anti_studio_prepare_task',
           arguments: {
             task_description: 'Review shared path traversal and redaction helpers',
             task_type: 'security_review',
@@ -138,7 +138,7 @@ describe('MCP stdio server smoke test', () => {
         id: 4,
         method: 'tools/call',
         params: {
-          name: 'aistudio_inspect_context',
+          name: 'anti_studio_inspect_context',
           arguments: {
             task_id: body.task_id,
             include_prompt_preview: true,
@@ -155,13 +155,13 @@ describe('MCP stdio server smoke test', () => {
       };
       expect(inspectBody.promptPreview).toContain('Selected Repository Context');
 
-      // Cancel the READY task cleanly via aistudio_cancel_task
+      // Cancel the READY task cleanly via anti_studio_cancel_task
       send({
         jsonrpc: '2.0',
         id: 5,
         method: 'tools/call',
         params: {
-          name: 'aistudio_cancel_task',
+          name: 'anti_studio_cancel_task',
           arguments: { task_id: body.task_id },
         },
       });
@@ -177,13 +177,13 @@ describe('MCP stdio server smoke test', () => {
       expect(cancelBody.cancelled).toBe(true);
       expect(cancelBody.status).toBe('CANCELLED');
 
-      // Test aistudio_route_task
+      // Test anti_studio_route_task
       send({
         jsonrpc: '2.0',
         id: 6,
         method: 'tools/call',
         params: {
-          name: 'aistudio_route_task',
+          name: 'anti_studio_route_task',
           arguments: {
             task_description: 'Audit security boundaries',
             task_type: 'security_review',
@@ -209,14 +209,14 @@ describe('MCP stdio server smoke test', () => {
         result?: { resources?: Array<{ uri: string }> };
       };
       expect((resList.result?.resources ?? []).map((r) => r.uri)).toContain(
-        'aistudio://analytics/summary',
+        'anti-studio://analytics/summary',
       );
 
       send({
         jsonrpc: '2.0',
         id: 8,
         method: 'resources/read',
-        params: { uri: 'aistudio://analytics/summary' },
+        params: { uri: 'anti-studio://analytics/summary' },
       });
       await waitFor(() => responses.some((r) => r['id'] === 8));
       const resRead = responses.find((r) => r['id'] === 8) as {

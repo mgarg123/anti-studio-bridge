@@ -1,15 +1,15 @@
-import { toAiStudioBridgeError, type AiStudioPaths } from '@aistudio-bridge/shared';
-import type { AiStudioBrowserClient } from '@aistudio-bridge/browser';
+import { toAntiStudioBridgeError, type AntiStudioPaths } from '@anti-studio-bridge/shared';
+import type { AiStudioBrowserClient } from '@anti-studio-bridge/browser';
 import type {
   SettingsStore,
   TaskArtifactStore,
   TaskExecutionQueue,
   TaskManager,
   TaskStore,
-} from '@aistudio-bridge/task-engine';
+} from '@anti-studio-bridge/task-engine';
 
 export interface AiStudioRuntimeContext {
-  paths: AiStudioPaths;
+  paths: AntiStudioPaths;
   taskStore: TaskStore;
   artifactStore: TaskArtifactStore;
   settingsStore: SettingsStore;
@@ -25,7 +25,7 @@ export function jsonTextResult(data: unknown) {
 }
 
 export function errorResult(err: unknown) {
-  const bridgeErr = toAiStudioBridgeError(err);
+  const bridgeErr = toAntiStudioBridgeError(err);
   return {
     isError: true,
     content: [
