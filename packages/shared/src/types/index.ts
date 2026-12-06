@@ -142,6 +142,7 @@ export interface TaskRecord {
   promptPath: string;
   contextManifestPath: string | null;
   contextSummaryPath: string | null;
+  attachments: string[];
   resultPath: string | null;
   patchPath: string | null;
   submissionHash: string | null;

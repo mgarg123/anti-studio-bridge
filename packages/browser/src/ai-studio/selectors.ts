@@ -26,6 +26,34 @@ export const AI_STUDIO_SELECTORS = {
     'main textarea',
   ],
 
+  // Attachment / image upload controls
+  attachmentInputCandidates: [
+    'ms-prompt-input-wrapper input[type="file"]',
+    'input[type="file"][accept*="image" i]',
+    'input[type="file"]',
+  ],
+  attachmentButtonCandidates: [
+    'button[aria-label*="Insert images" i]',
+    'button[aria-label*="Add media" i]',
+    'button[aria-label*="Insert" i]',
+    'button[aria-label*="Attach" i]',
+    'button[aria-label*="Upload" i]',
+    'ms-add-media-button button',
+    'ms-prompt-input-wrapper button:has(mat-icon:text-is("add_circle"))',
+    'ms-prompt-input-wrapper button:has(mat-icon:text-is("add"))',
+  ],
+  attachmentMenuUploadCandidates: [
+    '.cdk-overlay-container [role="menuitem"]:has-text("Upload File")',
+    '.cdk-overlay-container [role="menuitem"]:has-text("Upload")',
+    '.cdk-overlay-container button:has-text("Upload")',
+    '.cdk-overlay-container [role="menuitem"]:has-text("Image")',
+  ],
+  attachmentUploadingCandidates: [
+    'ms-prompt-input-wrapper mat-spinner',
+    'ms-prompt-input-wrapper [role="progressbar"]',
+    'ms-prompt-media-preview [role="progressbar"]',
+  ],
+
   // Run / Submit button candidates
   runButtonCandidates: [
     'button[aria-label="Run"]',

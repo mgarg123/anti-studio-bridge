@@ -27,9 +27,17 @@ export class PromptSubmitter {
     page: Page,
     promptText: string,
     signal?: AbortSignal,
+    attachments: string[] = [],
   ): Promise<SubmissionContext> {
     if (signal?.aborted) {
       throw new AntiStudioBridgeError('TASK_CANCELLED', 'Task was cancelled before prompt submission.');
+    }
+
+    if (promptText.trim().length === 0 && attachments.length === 0) {
+      throw new AntiStudioBridgeError(
+        'INVALID_INPUT',
+        'Cannot submit an empty prompt without image attachments.',
+      );
     }
 
     // Clear any orphaned generation still running on the active tab before submitting
@@ -46,45 +54,58 @@ export class PromptSubmitter {
 
     const previousTurnCount = await this.countModelTurns(page);
 
-    const input = await findFirstVisibleLocator(
-      page,
-      AI_STUDIO_SELECTORS.promptInputCandidates,
-      2000,
-    );
-    if (!input) {
-      throw await buildSelectorDriftError(
-        page,
-        'prompt input box',
-        AI_STUDIO_SELECTORS.promptInputCandidates,
-      );
+    if (attachments.length > 0) {
+      await this.attachFiles(page, attachments, signal);
     }
 
-    await input.click();
-    const tagName = await input.evaluate((el) => el.tagName.toLowerCase());
-    if (tagName === 'textarea' || tagName === 'input') {
-      if (promptText.length > 8_000) {
-        logger.debug({ promptLength: promptText.length }, 'Injecting large prompt directly into input element');
-        await injectTextValue(input, promptText);
-      } else {
-        await input.fill(promptText, { timeout: 30_000 });
-      }
-      const actualValue = await input.inputValue().catch(() => '');
-      if (actualValue.length !== promptText.length) {
-        throw new AntiStudioBridgeError(
-          'SUBMISSION_FAILED',
-          `Prompt input truncated by browser (expected ${promptText.length} chars, got ${actualValue.length} chars).`,
-          {
-            remediation: 'Reduce context_budget so the prompt fits within AI Studio input limits.',
-          },
+    let tagName = '';
+    let input: Awaited<ReturnType<typeof findFirstVisibleLocator>> = null;
+
+    if (promptText.length > 0) {
+      input = await findFirstVisibleLocator(
+        page,
+        AI_STUDIO_SELECTORS.promptInputCandidates,
+        2000,
+      );
+      if (!input) {
+        throw await buildSelectorDriftError(
+          page,
+          'prompt input box',
+          AI_STUDIO_SELECTORS.promptInputCandidates,
         );
       }
-    } else {
-      await input.fill(promptText, { timeout: 30_000 }).catch(async () => {
-        await page.keyboard.insertText(promptText);
-      });
+
+      await input.click();
+      tagName = await input.evaluate((el) => el.tagName.toLowerCase());
+      if (tagName === 'textarea' || tagName === 'input') {
+        if (promptText.length > 8_000) {
+          logger.debug({ promptLength: promptText.length }, 'Injecting large prompt directly into input element');
+          await injectTextValue(input, promptText);
+        } else {
+          await input.fill(promptText, { timeout: 30_000 });
+        }
+        const actualValue = await input.inputValue().catch(() => '');
+        if (actualValue.length !== promptText.length) {
+          throw new AntiStudioBridgeError(
+            'SUBMISSION_FAILED',
+            `Prompt input truncated by browser (expected ${promptText.length} chars, got ${actualValue.length} chars).`,
+            {
+              remediation: 'Reduce context_budget so the prompt fits within AI Studio input limits.',
+            },
+          );
+        }
+      } else {
+        await input.fill(promptText, { timeout: 30_000 }).catch(async () => {
+          await page.keyboard.insertText(promptText);
+        });
+      }
+
+      await page.waitForTimeout(250);
     }
 
-    await page.waitForTimeout(250);
+    if (attachments.length > 0) {
+      await this.waitForAttachmentsReady(page, signal);
+    }
 
     if (signal?.aborted) {
       throw new AntiStudioBridgeError('TASK_CANCELLED', 'Task was cancelled prior to clicking Run.');
@@ -104,7 +125,7 @@ export class PromptSubmitter {
     }
 
     let disabled = await runButton.isDisabled().catch(() => false);
-    if (disabled && (tagName === 'textarea' || tagName === 'input') && promptText.length > 8_000) {
+    if (disabled && input && (tagName === 'textarea' || tagName === 'input') && promptText.length > 8_000) {
       // Nudge Angular/framework reactive form change detection via a synthetic keyboard edit at the end
       await input.press('End').catch(() => undefined);
       await page.keyboard.type(' ').catch(() => undefined);
@@ -112,21 +133,113 @@ export class PromptSubmitter {
       await page.waitForTimeout(200);
       disabled = await runButton.isDisabled().catch(() => false);
     }
+    if (disabled && attachments.length > 0) {
+      const deadline = Date.now() + 15_000;
+      while (disabled && Date.now() < deadline) {
+        if (signal?.aborted) {
+          throw new AntiStudioBridgeError('TASK_CANCELLED', 'Task was cancelled while waiting for attachments.');
+        }
+        await page.waitForTimeout(250);
+        disabled = await runButton.isDisabled().catch(() => false);
+      }
+    }
     if (disabled) {
       throw new AntiStudioBridgeError(
         'SUBMISSION_FAILED',
         'Run button is disabled after entering the prompt.',
         {
-          remediation: 'Verify the prompt input is non-empty and a valid model is selected.',
+          remediation: 'Verify the prompt input or attachments are valid and a model is selected.',
         },
       );
     }
 
-    logger.info({ promptLength: promptText.length, previousTurnCount }, 'Clicking Run in AI Studio');
+    logger.info(
+      { promptLength: promptText.length, attachmentCount: attachments.length, previousTurnCount },
+      'Clicking Run in AI Studio',
+    );
     await runButton.click();
 
     await this.verifyGenerationStarted(page, previousTurnCount, signal);
     return { previousTurnCount };
+  }
+
+  private async attachFiles(
+    page: Page,
+    attachments: string[],
+    signal?: AbortSignal,
+  ): Promise<void> {
+    if (signal?.aborted) {
+      throw new AntiStudioBridgeError('TASK_CANCELLED', 'Task was cancelled before attaching files.');
+    }
+
+    // Prefer a mounted <input type="file"> when available (avoids opening menus or stealing focus)
+    for (const selector of AI_STUDIO_SELECTORS.attachmentInputCandidates) {
+      const locator = page.locator(selector).first();
+      const count = await locator.count().catch(() => 0);
+      if (count > 0) {
+        logger.debug({ selector, attachmentCount: attachments.length }, 'Attaching files via file input');
+        await locator.setInputFiles(attachments);
+        return;
+      }
+    }
+
+    const attachBtn = await findFirstVisibleLocator(
+      page,
+      AI_STUDIO_SELECTORS.attachmentButtonCandidates,
+      1500,
+    );
+    if (!attachBtn) {
+      throw await buildSelectorDriftError(
+        page,
+        'attachment upload button',
+        AI_STUDIO_SELECTORS.attachmentButtonCandidates,
+      );
+    }
+
+    const directChooserPromise = page.waitForEvent('filechooser', { timeout: 2000 }).catch(() => null);
+    await attachBtn.click();
+    const directChooser = await directChooserPromise;
+    if (directChooser) {
+      await directChooser.setFiles(attachments);
+      return;
+    }
+
+    const menuUploadItem = await findFirstVisibleLocator(
+      page,
+      AI_STUDIO_SELECTORS.attachmentMenuUploadCandidates,
+      1500,
+    );
+    if (!menuUploadItem) {
+      throw await buildSelectorDriftError(
+        page,
+        'attachment upload menu item',
+        AI_STUDIO_SELECTORS.attachmentMenuUploadCandidates,
+      );
+    }
+
+    const [menuChooser] = await Promise.all([
+      page.waitForEvent('filechooser', { timeout: 5000 }),
+      menuUploadItem.click(),
+    ]);
+    await menuChooser.setFiles(attachments);
+  }
+
+  private async waitForAttachmentsReady(page: Page, signal?: AbortSignal): Promise<void> {
+    const deadline = Date.now() + 30_000;
+    while (Date.now() < deadline) {
+      if (signal?.aborted) {
+        throw new AntiStudioBridgeError('TASK_CANCELLED', 'Task was cancelled during attachment upload.');
+      }
+      const uploading = await findFirstVisibleLocator(
+        page,
+        AI_STUDIO_SELECTORS.attachmentUploadingCandidates,
+        150,
+      );
+      if (!uploading) {
+        return;
+      }
+      await page.waitForTimeout(250);
+    }
   }
 
   private async verifyGenerationStarted(

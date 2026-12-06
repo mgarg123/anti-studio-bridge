@@ -1,17 +1,17 @@
 {
-  "lastDiscoveredAt": "2026-12-06T07:22:12.060Z",
+  "lastDiscoveredAt": "2026-12-06T18:52:28.094Z",
   "discoveredModels": [
     {
       "name": "Gemini 4 Neon",
       "identifier": "gemini-4-neon",
       "description": "Frontier-level intelligence with fast end-to-end task completion across complex software engineering, analytical, and science workflows.",
-      "selected": false
+      "selected": true
     },
     {
       "name": "Gemini 4 Hydrogen",
       "identifier": "gemini-4-hydrogen",
       "description": "An efficient model with cutting-edge intelligence for fast, dependable execution across coding, agentic workflows, and multimodal knowledge work.",
-      "selected": true
+      "selected": false
     },
     {
       "name": "Gemini 4 Carbon",

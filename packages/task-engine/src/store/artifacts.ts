@@ -12,6 +12,9 @@ import {
   type GenerationResult,
   AntiStudioBridgeError,
   type AntiStudioPaths,
+  MAX_ATTACHMENT_BYTES,
+  MAX_ATTACHMENT_COUNT,
+  SUPPORTED_IMAGE_EXTENSIONS,
   type TaskRecord,
   assertRealpathWithinBase,
   atomicWriteFileSync,
@@ -66,6 +69,57 @@ export class TaskArtifactStore {
       contextManifestPath,
       contextSummaryPath,
     };
+  }
+
+  /**
+   * Validates image attachments and copies them into `data/tasks/<taskId>/attachments/`.
+   */
+  public stageAttachments(taskId: string, sourcePaths: string[]): string[] {
+    if (sourcePaths.length === 0) {
+      return [];
+    }
+    if (sourcePaths.length > MAX_ATTACHMENT_COUNT) {
+      throw new AntiStudioBridgeError(
+        'INVALID_INPUT',
+        `Too many attachments (${sourcePaths.length}). Maximum allowed is ${MAX_ATTACHMENT_COUNT}.`,
+      );
+    }
+
+    const validated = sourcePaths.map((rawPath) => {
+      const resolved = path.resolve(rawPath);
+      if (!fs.existsSync(resolved)) {
+        throw new AntiStudioBridgeError('INVALID_INPUT', `Attachment file not found: ${rawPath}`);
+      }
+      const stat = fs.statSync(resolved);
+      if (!stat.isFile()) {
+        throw new AntiStudioBridgeError('INVALID_INPUT', `Attachment path is not a file: ${rawPath}`);
+      }
+      const ext = path.extname(resolved).toLowerCase();
+      if (!SUPPORTED_IMAGE_EXTENSIONS.includes(ext as (typeof SUPPORTED_IMAGE_EXTENSIONS)[number])) {
+        throw new AntiStudioBridgeError(
+          'INVALID_INPUT',
+          `Unsupported image format "${ext || '(none)'}" for "${rawPath}". Supported formats: ${SUPPORTED_IMAGE_EXTENSIONS.join(', ')}.`,
+        );
+      }
+      if (stat.size > MAX_ATTACHMENT_BYTES) {
+        throw new AntiStudioBridgeError(
+          'INVALID_INPUT',
+          `Attachment "${rawPath}" exceeds maximum size of ${Math.round(MAX_ATTACHMENT_BYTES / (1024 * 1024))} MB.`,
+        );
+      }
+      return { resolved, ext };
+    });
+
+    const attachmentsDir = path.join(this.getTaskDir(taskId), 'attachments');
+    ensureDirExists(attachmentsDir);
+
+    return validated.map(({ resolved, ext }, idx) => {
+      const base = path.basename(resolved, ext).replace(/[^a-zA-Z0-9._-]+/g, '_') || 'image';
+      const prefix = String(idx + 1).padStart(2, '0');
+      const destPath = path.join(attachmentsDir, `${prefix}-${base}${ext}`);
+      fs.copyFileSync(resolved, destPath);
+      return destPath;
+    });
   }
 
   public syncTaskSnapshot(task: TaskRecord): void {

@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import {
@@ -118,6 +119,7 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
           ...(input.repository_root ? { repositoryRoot: input.repository_root } : {}),
           ...(input.included_files ? { includedFiles: input.included_files } : {}),
           ...(input.excluded_files ? { excludedFiles: input.excluded_files } : {}),
+          ...(input.attachments ? { attachments: input.attachments } : {}),
           ...(effectiveBudget ? { contextBudget: effectiveBudget } : {}),
           ...(input.previous_task_id ? { previousTaskId: input.previous_task_id } : {}),
           sliceLargeFiles: input.slice_large_files,
@@ -138,6 +140,9 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
             estTokens: f.estimatedTokens,
             reason: f.reason,
           })),
+          ...(prepared.task.attachments.length > 0
+            ? { attachments: prepared.task.attachments.map((p) => path.basename(p)) }
+            : {}),
           warnings: prepared.manifest.warnings,
         });
       } catch (err) {
@@ -231,6 +236,7 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
                 {
                   taskId: task.id,
                   promptText,
+                  ...(task.attachments.length > 0 ? { attachments: task.attachments } : {}),
                   requestedModel,
                   thinkingLevel,
                   systemInstructions,

@@ -26,6 +26,7 @@
     </section>
 
     <section>
+      <input id="attachment-input" type="file" accept="image/*" multiple class="hidden" />
       <textarea id="prompt-input" aria-label="Type something" placeholder="Type something"></textarea>
       <button id="run-btn" aria-label="Run">Run</button>
       <button id="stop-btn" class="hidden" aria-label="Stop">Stop</button>
@@ -78,7 +79,12 @@
     const modelListbox = document.getElementById('model-listbox');
     const sysBtn = document.getElementById('sys-inst-btn');
     const sysInput = document.getElementById('sys-inst-input');
+    const attachmentInput = document.getElementById('attachment-input');
     const promptInput = document.getElementById('prompt-input');
+    let attachedFileNames = [];
+    attachmentInput.addEventListener('change', () => {
+      attachedFileNames = Array.from(attachmentInput.files || []).map((f) => f.name);
+    });
     const runBtn = document.getElementById('run-btn');
     const stopBtn = document.getElementById('stop-btn');
     const history = document.getElementById('chat-history');
@@ -163,7 +169,10 @@
       history.appendChild(turn);
 
       setTimeout(() => {
-        answer.textContent = `Mock response from ${model} (sys=${sys ? 'yes' : 'no'}): ${prompt}`;
+        const filesSuffix = attachedFileNames.length > 0 ? ` [files=${attachedFileNames.join(',')}]` : '';
+        answer.textContent = `Mock response from ${model} (sys=${sys ? 'yes' : 'no'}): ${prompt}${filesSuffix}`;
+        attachedFileNames = [];
+        attachmentInput.value = '';
       }, 150);
 
       setTimeout(() => {

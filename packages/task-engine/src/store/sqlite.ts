@@ -25,6 +25,7 @@ interface TaskRow {
   prompt_path: string;
   context_manifest_path: string | null;
   context_summary_path: string | null;
+  attachments_json: string | null;
   result_path: string | null;
   patch_path: string | null;
   submission_hash: string | null;
@@ -48,6 +49,7 @@ export interface CreateTaskInput {
   promptPath: string;
   contextManifestPath: string | null;
   contextSummaryPath: string | null;
+  attachments?: string[];
   submissionHash: string | null;
 }
 
@@ -138,6 +140,7 @@ export class TaskStore {
         prompt_path TEXT NOT NULL,
         context_manifest_path TEXT,
         context_summary_path TEXT,
+        attachments_json TEXT,
         result_path TEXT,
         patch_path TEXT,
         submission_hash TEXT,
@@ -194,8 +197,19 @@ export class TaskStore {
         ON task_telemetry (created_at DESC);
     `);
 
+    this.ensureTaskColumns();
     this.ensureTelemetryColumns();
     this.backfillMissingTelemetry();
+  }
+
+  private ensureTaskColumns(): void {
+    const columns = this.db
+      .prepare('PRAGMA table_info(tasks)')
+      .all() as Array<{ name: string }>;
+    const existing = new Set(columns.map((c) => c.name));
+    if (!existing.has('attachments_json')) {
+      this.db.exec('ALTER TABLE tasks ADD COLUMN attachments_json TEXT');
+    }
   }
 
   private ensureTelemetryColumns(): void {
@@ -271,12 +285,12 @@ export class TaskStore {
         id, task_type, title, description, repository_root, status,
         selected_model, thinking_level, preset_name, system_profile_id,
         prompt_path, context_manifest_path, context_summary_path,
-        submission_hash, created_at, updated_at
+        attachments_json, submission_hash, created_at, updated_at
       ) VALUES (
         @id, @taskType, @title, @description, @repositoryRoot, @status,
         @selectedModel, @thinkingLevel, @presetName, @systemProfileId,
         @promptPath, @contextManifestPath, @contextSummaryPath,
-        @submissionHash, @now, @now
+        @attachmentsJson, @submissionHash, @now, @now
       )
     `);
     const insertEvent = this.db.prepare(`
@@ -298,6 +312,7 @@ export class TaskStore {
         promptPath: input.promptPath,
         contextManifestPath: input.contextManifestPath ?? null,
         contextSummaryPath: input.contextSummaryPath ?? null,
+        attachmentsJson: JSON.stringify(input.attachments ?? []),
         submissionHash: input.submissionHash ?? null,
         status: initialStatus,
         now,
@@ -601,6 +616,7 @@ export class TaskStore {
       promptPath: row.prompt_path,
       contextManifestPath: row.context_manifest_path,
       contextSummaryPath: row.context_summary_path,
+      attachments: parseAttachmentsJson(row.attachments_json),
       resultPath: row.result_path,
       patchPath: row.patch_path,
       submissionHash: row.submission_hash,
@@ -610,5 +626,19 @@ export class TaskStore {
       submittedAt: row.submitted_at,
       completedAt: row.completed_at,
     };
+  }
+}
+
+function parseAttachmentsJson(raw: string | null): string[] {
+  if (!raw) {
+    return [];
+  }
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === 'string')
+      : [];
+  } catch {
+    return [];
   }
 }

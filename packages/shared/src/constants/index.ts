@@ -93,6 +93,17 @@ export function getWindowsChromeCandidates(
   return candidates;
 }
 
+export const SUPPORTED_IMAGE_EXTENSIONS = [
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.webp',
+  '.gif',
+] as const;
+
+export const MAX_ATTACHMENT_COUNT = 10;
+export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+
 export const SECRET_REDACT_PATHS = [
   'password',
   'token',

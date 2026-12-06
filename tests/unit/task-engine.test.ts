@@ -389,4 +389,69 @@ describe('task-engine', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('stages image attachments into data/tasks/<id>/attachments and supports image-only tasks', () => {
+    const repoRoot = path.resolve(process.cwd());
+    const { tmpDir, paths } = createTempPaths(repoRoot);
+    const taskStore = new TaskStore(paths.databasePath);
+    const artifactStore = new TaskArtifactStore(paths);
+    const settingsStore = new SettingsStore(paths, taskStore);
+    const manager = new TaskManager(taskStore, artifactStore, settingsStore);
+
+    cleanups.push(() => {
+      taskStore.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    });
+
+    const imgPath = path.join(tmpDir, 'screenshot.png');
+    fs.writeFileSync(imgPath, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+
+    // Image + text
+    const both = manager.prepareTask({
+      taskDescription: 'Explain this UI screenshot',
+      taskType: 'general_question',
+      attachments: [imgPath],
+    });
+    expect(both.task.attachments).toHaveLength(1);
+    expect(both.task.attachments[0]).toContain(path.join(paths.tasksDir, both.task.id, 'attachments'));
+    expect(fs.existsSync(both.task.attachments[0]!)).toBe(true);
+
+    // Image only (empty taskDescription)
+    const imageOnly = manager.prepareTask({
+      taskDescription: '',
+      taskType: 'general_question',
+      attachments: [imgPath],
+    });
+    expect(imageOnly.task.attachments).toHaveLength(1);
+    expect(artifactStore.readPrompt(imageOnly.task)).toBe('');
+    expect(imageOnly.task.title).toContain('1 attachment');
+
+    // Delete cleans up staged attachment directory
+    const del = deleteTaskAndArtifacts(taskStore, paths, both.task.id);
+    expect(del.deleted).toBe(true);
+    expect(fs.existsSync(both.task.attachments[0]!)).toBe(false);
+
+    // Validation errors
+    expect(() =>
+      manager.prepareTask({ taskDescription: '   ', taskType: 'general_question' }),
+    ).toThrowError(AntiStudioBridgeError);
+
+    const badExt = path.join(tmpDir, 'notes.txt');
+    fs.writeFileSync(badExt, 'hello');
+    expect(() =>
+      manager.prepareTask({
+        taskDescription: 'Check file',
+        taskType: 'general_question',
+        attachments: [badExt],
+      }),
+    ).toThrowError(AntiStudioBridgeError);
+
+    expect(() =>
+      manager.prepareTask({
+        taskDescription: 'Missing file',
+        taskType: 'general_question',
+        attachments: [path.join(tmpDir, 'missing.png')],
+      }),
+    ).toThrowError(AntiStudioBridgeError);
+  });
 });

@@ -19,6 +19,7 @@ export interface PrepareTaskParams {
   repositoryRoot?: string;
   includedFiles?: string[];
   excludedFiles?: string[];
+  attachments?: string[];
   contextBudget?: number;
   previousTaskId?: string;
   sliceLargeFiles?: boolean;
@@ -43,10 +44,24 @@ export class TaskManager {
   ) {}
 
   public prepareTask(params: PrepareTaskParams): PreparedTaskOutput {
+    const hasText = params.taskDescription.trim().length > 0;
+    const attachmentsInput = params.attachments ?? [];
+    if (!hasText && attachmentsInput.length === 0) {
+      throw new AntiStudioBridgeError(
+        'INVALID_INPUT',
+        'Either task_description or at least one image attachment must be provided.',
+      );
+    }
+
     const settings = this.settingsStore.getSettings();
     const defaults = this.settingsStore.getDefaults();
     const taskId = generateTaskId();
-    const title = params.title ?? deriveTitle(params.taskDescription);
+    const stagedAttachments = this.artifactStore.stageAttachments(taskId, attachmentsInput);
+    const title =
+      params.title ??
+      (hasText
+        ? deriveTitle(params.taskDescription)
+        : `Image task (${stagedAttachments.length} attachment${stagedAttachments.length === 1 ? '' : 's'})`);
     const budgetTokens = params.contextBudget ?? defaults.defaultContextBudgetTokens;
     const repositoryRoot = params.repositoryRoot ?? null;
 
@@ -75,12 +90,13 @@ export class TaskManager {
         `- Type: ${params.taskType}`,
         `- Model: ${settings.selectedModel ?? '(currently active in AI Studio)'}`,
         `- Thinking: ${settings.thinkingLevel ?? 'Default'}`,
+        ...(stagedAttachments.length > 0 ? [`- Attachments: ${stagedAttachments.length} image(s)`] : []),
         '',
         bundle.summaryMarkdown,
       ].join('\n');
     } else {
-      promptText = buildDelegationPrompt(params.taskType, params.taskDescription);
-      const estimatedTokens = Math.max(1, Math.ceil(promptText.length / 4));
+      promptText = hasText ? buildDelegationPrompt(params.taskType, params.taskDescription) : '';
+      const estimatedTokens = promptText.length > 0 ? Math.max(1, Math.ceil(promptText.length / 4)) : 0;
       manifest = {
         repositoryRoot: repositoryRoot ?? process.cwd(),
         taskType: params.taskType,
@@ -98,6 +114,7 @@ export class TaskManager {
         `- Type: ${params.taskType}`,
         `- Model: ${settings.selectedModel ?? '(currently active in AI Studio)'}`,
         `- Thinking: ${settings.thinkingLevel ?? 'Default'}`,
+        ...(stagedAttachments.length > 0 ? [`- Attachments: ${stagedAttachments.length} image(s)`] : []),
         `- Estimated prompt tokens: ~${estimatedTokens} (estimated)`,
       ].join('\n');
     }
@@ -109,9 +126,15 @@ export class TaskManager {
       summaryMarkdown,
     );
 
+    const attachmentFingerprints = stagedAttachments.map((filePath) => {
+      const stat = fs.statSync(filePath);
+      return `${filePath}:${stat.size}`;
+    });
+
     const submissionHash = computeSubmissionHash({
       taskType: params.taskType,
       promptText,
+      attachments: attachmentFingerprints,
       selectedModel: settings.selectedModel,
       thinkingLevel: settings.thinkingLevel,
       systemInstructions: this.settingsStore.resolveEffectiveSystemInstructions(settings),
@@ -131,6 +154,7 @@ export class TaskManager {
         promptPath: artifactPaths.promptPath,
         contextManifestPath: artifactPaths.contextManifestPath,
         contextSummaryPath: artifactPaths.contextSummaryPath,
+        attachments: stagedAttachments,
         submissionHash,
       },
       'CREATED',

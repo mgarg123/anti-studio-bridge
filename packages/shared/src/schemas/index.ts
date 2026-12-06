@@ -43,11 +43,20 @@ export const SetSettingsInputSchema = z.object({
 });
 
 export const PrepareTaskInputSchema = z.object({
-  task_description: z.string().min(1).max(100_000),
+  task_description: z
+    .string()
+    .max(100_000)
+    .default('')
+    .describe('Task prompt or instructions. May be empty when attachments are provided.'),
   task_type: TaskTypeSchema.default('general_question'),
   repository_root: z.string().min(1).optional(),
   included_files: z.array(z.string().min(1)).optional(),
   excluded_files: z.array(z.string().min(1)).optional(),
+  attachments: z
+    .array(z.string().min(1))
+    .max(10)
+    .optional()
+    .describe('Optional local image file paths (.png, .jpg, .jpeg, .webp, .gif) to attach to the AI Studio chat.'),
   context_budget: z.number().int().positive().max(1_000_000).optional(),
   previous_task_id: z
     .string()

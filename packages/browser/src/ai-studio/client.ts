@@ -32,6 +32,7 @@ const logger = createLogger('browser:client');
 export interface ExecutePromptRequest {
   taskId: string;
   promptText: string;
+  attachments?: string[];
   requestedModel: string | null;
   thinkingLevel: ThinkingLevel | null;
   systemInstructions: string | null;
@@ -443,7 +444,12 @@ export class AiStudioClient implements AiStudioBrowserClient {
     });
 
     const tokensBefore = await this.extractor.extractTokenCount(page);
-    const submission = await this.submitter.submitPrompt(page, request.promptText, request.signal);
+    const submission = await this.submitter.submitPrompt(
+      page,
+      request.promptText,
+      request.signal,
+      request.attachments ?? [],
+    );
     onGenerationStarted?.(selectedModel);
 
     const extracted = await this.extractor.waitForCompletionAndExtract(

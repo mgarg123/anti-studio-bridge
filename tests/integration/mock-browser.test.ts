@@ -244,4 +244,46 @@ describe('browser automation against mock AI Studio fixture', () => {
       await browser.close();
     }
   });
+
+  it('submits image-only and image+text prompts via PromptSubmitter', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'anti-studio-img-test-'));
+    const imgPath = path.join(tmpDir, 'diagram.png');
+    fs.writeFileSync(imgPath, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+
+    const browser = await chromium.launch({
+      headless: true,
+      ...(executablePath ? { executablePath } : {}),
+    });
+    try {
+      const page = await browser.newPage();
+      await page.goto(`file://${fixturePath}`);
+
+      const client = new AiStudioClient({ profileDir: '/tmp/unused' });
+
+      const imageOnlyRes = await client.executeOnPage(page, {
+        taskId: 'task_img_only',
+        promptText: '',
+        attachments: [imgPath],
+        requestedModel: null,
+        thinkingLevel: null,
+        systemInstructions: null,
+        timeoutMs: 10_000,
+      });
+      expect(imageOnlyRes.responseText).toContain('[files=diagram.png]');
+
+      const imageAndTextRes = await client.executeOnPage(page, {
+        taskId: 'task_img_text',
+        promptText: 'Summarize the diagram',
+        attachments: [imgPath],
+        requestedModel: null,
+        thinkingLevel: null,
+        systemInstructions: null,
+        timeoutMs: 10_000,
+      });
+      expect(imageAndTextRes.responseText).toContain('Summarize the diagram [files=diagram.png]');
+    } finally {
+      await browser.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }, 30_000);
 });
