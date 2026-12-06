@@ -173,6 +173,16 @@ export const AI_STUDIO_SELECTORS = {
     '.thought-container',
   ],
 
+  // Conversation token counter badge in AI Studio top toolbar
+  tokenCountCandidates: [
+    'ms-token-count',
+    '[data-test-id="token-count"]',
+    '[data-testid="token-count"]',
+    '[aria-label*="token" i]:has-text("tokens")',
+    'header :text-matches("^[\\\\d,]+\\\\s+tokens$", "i")',
+    'ms-toolbar :text-matches("^[\\\\d,]+\\\\s+tokens$", "i")',
+  ],
+
   // Login / Sign-in indicators
   loginIndicatorCandidates: [
     'a:has-text("Sign in")',

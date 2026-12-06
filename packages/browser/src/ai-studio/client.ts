@@ -442,6 +442,7 @@ export class AiStudioClient implements AiStudioBrowserClient {
       advanced: request.advanced,
     });
 
+    const tokensBefore = await this.extractor.extractTokenCount(page);
     const submission = await this.submitter.submitPrompt(page, request.promptText, request.signal);
     onGenerationStarted?.(selectedModel);
 
@@ -453,9 +454,17 @@ export class AiStudioClient implements AiStudioBrowserClient {
       (phase) => onPhaseChange?.(phase, selectedModel),
     );
 
+    const tokensAfter = await this.extractor.extractTokenCount(page);
+    const tokenDelta =
+      tokensAfter !== null
+        ? tokensBefore !== null && tokensAfter >= tokensBefore
+          ? tokensAfter - tokensBefore
+          : tokensAfter
+        : null;
+
     const durationMs = Date.now() - startedAt;
     logger.info(
-      { taskId: request.taskId, selectedModel, durationMs },
+      { taskId: request.taskId, selectedModel, durationMs, actualTokens: tokensAfter, tokenDelta },
       'Completed AI Studio execution round trip',
     );
 
@@ -468,6 +477,8 @@ export class AiStudioClient implements AiStudioBrowserClient {
       durationMs,
       appliedSettings,
       extractedAt: new Date().toISOString(),
+      actualTokens: tokensAfter,
+      tokenDelta,
     };
   }
 

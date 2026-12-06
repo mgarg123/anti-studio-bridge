@@ -225,6 +225,8 @@ describe('task-engine', () => {
       responseText: 'Long review body '.repeat(120),
       thinkingText: null,
       durationMs: 2500,
+      actualTokens: 110308,
+      tokenDelta: 14692,
       appliedSettings: {
         selectedModel: 'Model X',
         thinkingLevel: 'High',
@@ -237,11 +239,16 @@ describe('task-engine', () => {
       extractedAt: new Date().toISOString(),
     });
 
+    const compact = artifactStore.readResult(taskStore.getTaskOrThrow(p1.task.id), 'compact');
+    expect(compact.text).toContain('Tokens (AI Studio): 110,308 (+14,692 this turn)');
+
     const report = buildAnalyticsReport(taskStore);
     expect(report.totalTasks).toBe(1);
     expect(report.byStatus['COMPLETED']).toBe(1);
     expect(report.byModel[0]?.model).toBe('Model X');
     expect(report.quotaOptimization.totalEstimatedPromptTokensOffloaded).toBeGreaterThan(0);
+    expect(report.quotaOptimization.totalActualTokensReported).toBe(110308);
+    expect(report.quotaOptimization.totalTokenDeltaOffloaded).toBe(14692);
 
     const dryPrune = pruneOldTasks(taskStore, paths, {
       olderThanDays: 0,

@@ -16,6 +16,8 @@ export interface AnalyticsReport {
   quotaOptimization: {
     tokenCountNote: 'estimated';
     totalEstimatedPromptTokensOffloaded: number;
+    totalActualTokensReported: number;
+    totalTokenDeltaOffloaded: number;
     totalFilesBundledLocally: number;
     totalFilesAstSliced: number;
     totalFullResponseTokensEstimated: number;
@@ -41,6 +43,8 @@ export function buildAnalyticsReport(
   const modelAgg = new Map<string, { count: number; totalDuration: number; durationSamples: number }>();
 
   let totalEstimatedPromptTokensOffloaded = 0;
+  let totalActualTokensReported = 0;
+  let totalTokenDeltaOffloaded = 0;
   let totalFilesBundledLocally = 0;
   let totalFilesAstSliced = 0;
   let totalFullChars = 0;
@@ -70,6 +74,8 @@ export function buildAnalyticsReport(
 
     if (row.status === 'COMPLETED') {
       totalEstimatedPromptTokensOffloaded += row.estimatedPromptTokens;
+      totalActualTokensReported += row.actualTokens;
+      totalTokenDeltaOffloaded += row.tokenDelta > 0 ? row.tokenDelta : row.actualTokens;
     }
     totalFilesBundledLocally += row.filesBundled;
     totalFilesAstSliced += row.filesSliced;
@@ -99,6 +105,8 @@ export function buildAnalyticsReport(
     quotaOptimization: {
       tokenCountNote: 'estimated',
       totalEstimatedPromptTokensOffloaded,
+      totalActualTokensReported,
+      totalTokenDeltaOffloaded,
       totalFilesBundledLocally,
       totalFilesAstSliced,
       totalFullResponseTokensEstimated,

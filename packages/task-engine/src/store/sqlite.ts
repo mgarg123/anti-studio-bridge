@@ -163,6 +163,8 @@ export class TaskStore {
         thinking_level TEXT,
         status TEXT NOT NULL,
         estimated_prompt_tokens INTEGER NOT NULL DEFAULT 0,
+        actual_tokens INTEGER NOT NULL DEFAULT 0,
+        token_delta INTEGER NOT NULL DEFAULT 0,
         files_bundled INTEGER NOT NULL DEFAULT 0,
         files_sliced INTEGER NOT NULL DEFAULT 0,
         compact_response_chars INTEGER NOT NULL DEFAULT 0,
@@ -178,7 +180,21 @@ export class TaskStore {
         ON task_telemetry (created_at DESC);
     `);
 
+    this.ensureTelemetryColumns();
     this.backfillMissingTelemetry();
+  }
+
+  private ensureTelemetryColumns(): void {
+    const columns = this.db
+      .prepare('PRAGMA table_info(task_telemetry)')
+      .all() as Array<{ name: string }>;
+    const existing = new Set(columns.map((c) => c.name));
+    if (!existing.has('actual_tokens')) {
+      this.db.exec('ALTER TABLE task_telemetry ADD COLUMN actual_tokens INTEGER NOT NULL DEFAULT 0');
+    }
+    if (!existing.has('token_delta')) {
+      this.db.exec('ALTER TABLE task_telemetry ADD COLUMN token_delta INTEGER NOT NULL DEFAULT 0');
+    }
   }
 
   private backfillMissingTelemetry(): void {
@@ -422,6 +438,8 @@ export class TaskStore {
     thinkingLevel?: ThinkingLevel | null;
     status: TaskStatus;
     estimatedPromptTokens?: number;
+    actualTokens?: number;
+    tokenDelta?: number;
     filesBundled?: number;
     filesSliced?: number;
     compactResponseChars?: number;
@@ -434,12 +452,14 @@ export class TaskStore {
       .prepare(
         `INSERT INTO task_telemetry (
           task_id, task_type, model_used, thinking_level, status,
-          estimated_prompt_tokens, files_bundled, files_sliced,
+          estimated_prompt_tokens, actual_tokens, token_delta,
+          files_bundled, files_sliced,
           compact_response_chars, full_response_chars, duration_ms, error_code,
           created_at, updated_at
         ) VALUES (
           @taskId, @taskType, @modelUsed, @thinkingLevel, @status,
-          @estimatedPromptTokens, @filesBundled, @filesSliced,
+          @estimatedPromptTokens, @actualTokens, @tokenDelta,
+          @filesBundled, @filesSliced,
           @compactResponseChars, @fullResponseChars, @durationMs, @errorCode,
           @now, @now
         )
@@ -448,6 +468,8 @@ export class TaskStore {
           thinking_level = COALESCE(excluded.thinking_level, task_telemetry.thinking_level),
           status = excluded.status,
           estimated_prompt_tokens = CASE WHEN excluded.estimated_prompt_tokens > 0 THEN excluded.estimated_prompt_tokens ELSE task_telemetry.estimated_prompt_tokens END,
+          actual_tokens = CASE WHEN excluded.actual_tokens > 0 THEN excluded.actual_tokens ELSE task_telemetry.actual_tokens END,
+          token_delta = CASE WHEN excluded.token_delta > 0 THEN excluded.token_delta ELSE task_telemetry.token_delta END,
           files_bundled = CASE WHEN excluded.files_bundled > 0 THEN excluded.files_bundled ELSE task_telemetry.files_bundled END,
           files_sliced = CASE WHEN excluded.files_sliced > 0 THEN excluded.files_sliced ELSE task_telemetry.files_sliced END,
           compact_response_chars = CASE WHEN excluded.compact_response_chars > 0 THEN excluded.compact_response_chars ELSE task_telemetry.compact_response_chars END,
@@ -463,6 +485,8 @@ export class TaskStore {
         thinkingLevel: entry.thinkingLevel ?? null,
         status: entry.status,
         estimatedPromptTokens: entry.estimatedPromptTokens ?? 0,
+        actualTokens: entry.actualTokens ?? 0,
+        tokenDelta: entry.tokenDelta ?? 0,
         filesBundled: entry.filesBundled ?? 0,
         filesSliced: entry.filesSliced ?? 0,
         compactResponseChars: entry.compactResponseChars ?? 0,
@@ -480,6 +504,8 @@ export class TaskStore {
     thinkingLevel: string | null;
     status: string;
     estimatedPromptTokens: number;
+    actualTokens: number;
+    tokenDelta: number;
     filesBundled: number;
     filesSliced: number;
     compactResponseChars: number;
@@ -505,6 +531,8 @@ export class TaskStore {
       thinkingLevel: (r['thinking_level'] as string | null) ?? null,
       status: String(r['status']),
       estimatedPromptTokens: Number(r['estimated_prompt_tokens'] ?? 0),
+      actualTokens: Number(r['actual_tokens'] ?? 0),
+      tokenDelta: Number(r['token_delta'] ?? 0),
       filesBundled: Number(r['files_bundled'] ?? 0),
       filesSliced: Number(r['files_sliced'] ?? 0),
       compactResponseChars: Number(r['compact_response_chars'] ?? 0),

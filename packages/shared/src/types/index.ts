@@ -177,6 +177,8 @@ export interface GenerationResult {
   durationMs: number;
   appliedSettings: AppliedBrowserSettings;
   extractedAt: string;
+  actualTokens?: number | null;
+  tokenDelta?: number | null;
 }
 
 export interface BrowserHealthStatus {

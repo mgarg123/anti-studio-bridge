@@ -120,6 +120,8 @@ export class TaskArtifactStore {
           durationMs: result.durationMs,
           appliedSettings: result.appliedSettings,
           extractedAt: result.extractedAt,
+          actualTokens: result.actualTokens ?? null,
+          tokenDelta: result.tokenDelta ?? null,
         },
         null,
         2,
@@ -204,7 +206,7 @@ export class TaskArtifactStore {
     }
 
     return {
-      text: buildCompactResultSummary(task, fullText, responsePath),
+      text: buildCompactResultSummary(task, fullText, responsePath, metadata),
       resultPath: responsePath,
       metadata,
     };
@@ -215,6 +217,7 @@ export function buildCompactResultSummary(
   task: TaskRecord,
   fullResponse: string,
   responsePath: string,
+  metadata?: Record<string, unknown> | null,
 ): string {
   // Strip thinking trace appendix from compact summary so Antigravity sees the final answer only
   const mainBody = fullResponse.split(/\n---\s*\n## Model Thinking Trace\b/)[0] ?? fullResponse;
@@ -287,10 +290,27 @@ export function buildCompactResultSummary(
       ? proseForPreview
       : `${proseForPreview.slice(0, previewLimit).trimEnd()}\n... [truncated; ${trimmed.length} chars total]`;
 
+  const actualTokens =
+    typeof metadata?.['actualTokens'] === 'number' && metadata['actualTokens'] > 0
+      ? metadata['actualTokens']
+      : null;
+  const tokenDelta =
+    typeof metadata?.['tokenDelta'] === 'number' && metadata['tokenDelta'] > 0
+      ? metadata['tokenDelta']
+      : null;
+
+  const tokenLine =
+    actualTokens !== null
+      ? tokenDelta !== null && tokenDelta < actualTokens
+        ? `Tokens (AI Studio): ${actualTokens.toLocaleString('en-US')} (+${tokenDelta.toLocaleString('en-US')} this turn)`
+        : `Tokens (AI Studio): ${actualTokens.toLocaleString('en-US')}`
+      : null;
+
   const parts = [
     `Task ${task.id} (${task.status})`,
     `Model: ${task.selectedModel ?? 'Unknown'}`,
     `Thinking: ${task.thinkingLevel ?? 'Default'}`,
+    ...(tokenLine ? [tokenLine] : []),
     ...(task.patchPath ? [`Patch: ${task.patchPath}`] : []),
     `Full response: ${responsePath}`,
   ];

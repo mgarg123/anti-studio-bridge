@@ -216,6 +216,58 @@ export class ResponseExtractor {
       throw new AntiStudioBridgeError('EXTRACTION_FAILED', `AI Studio reported an error: ${text}`);
     }
   }
+
+  /**
+   * Scrapes the live conversation token counter (e.g. "110,308 tokens") from the AI Studio header.
+   * Returns null if unavailable or unparseable; never throws.
+   */
+  public async extractTokenCount(page: Page): Promise<number | null> {
+    try {
+      const locator = await findFirstVisibleLocator(
+        page,
+        AI_STUDIO_SELECTORS.tokenCountCandidates,
+        400,
+      );
+      if (locator) {
+        const text = (await locator.innerText().catch(() => '')).trim();
+        const parsed = parseTokenBadgeText(text);
+        if (parsed !== null) {
+          return parsed;
+        }
+      }
+
+      const fallbackText = await page
+        .evaluate(() => {
+          const candidates = Array.from(
+            document.querySelectorAll('header *, ms-toolbar *, [role="banner"] *, span, div'),
+          );
+          for (const el of candidates) {
+            if (el.children.length > 0) continue;
+            const text = (el.textContent || '').trim();
+            if (!/^\s*[\d,]+\s+tokens\s*$/i.test(text)) continue;
+            const rect = el.getBoundingClientRect();
+            if (rect.width > 0 && rect.height > 0 && rect.top >= 0 && rect.top < 160) {
+              return text;
+            }
+          }
+          return null;
+        })
+        .catch(() => null);
+
+      return fallbackText ? parseTokenBadgeText(fallbackText) : null;
+    } catch {
+      return null;
+    }
+  }
+}
+
+export function parseTokenBadgeText(text: string): number | null {
+  const match = text.match(/([\d,]+)\s+tokens?\b/i);
+  if (!match?.[1]) {
+    return null;
+  }
+  const value = Number(match[1].replace(/,/g, ''));
+  return Number.isFinite(value) && value >= 0 ? value : null;
 }
 
 function isInlineErrorTurn(responseText: string): boolean {

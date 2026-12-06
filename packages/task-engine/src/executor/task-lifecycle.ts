@@ -246,6 +246,8 @@ export class TaskManager {
       modelUsed: completed.selectedModel,
       thinkingLevel: completed.thinkingLevel,
       status: completed.status,
+      actualTokens: result.actualTokens ?? 0,
+      tokenDelta: result.tokenDelta ?? 0,
       compactResponseChars: compactSummary.text.length,
       fullResponseChars: result.responseText.length,
       durationMs: result.durationMs,

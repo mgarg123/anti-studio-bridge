@@ -42,3 +42,4 @@ Use **Anti-Studio Bridge** (`anti_studio_*` MCP tools) whenever a task requires 
 
 - Never bypass Google AI Studio sign-in or CAPTCHA/security challenges—if `anti_studio_status` reports `login_required` or `challenge_required`, ask the user to sign in manually in the Anti-Studio Bridge Chrome window.
 - Never repeat full repository context across follow-up calls when `data/tasks/<task-id>/` already holds the manifest and result.
+- **Final token-savings summary (end of response only)**: Do **not** announce AI Studio token counts mid-conversation after intermediate tool calls. Instead, at the very end of your final reply to the user, append a single brief line reporting the `Tokens (AI Studio)` offloaded in this conversation (summing per-turn deltas if you ran multiple delegated tasks).
