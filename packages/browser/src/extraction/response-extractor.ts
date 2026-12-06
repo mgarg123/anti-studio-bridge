@@ -56,6 +56,16 @@ export class ResponseExtractor {
         }
 
         if (stableCount >= 2) {
+          if (isInlineErrorTurn(extracted.responseText)) {
+            throw new AiStudioBridgeError(
+              'EXTRACTION_FAILED',
+              `AI Studio returned an inline error instead of a model response: ${extracted.responseText}`,
+              {
+                remediation:
+                  'Check your Google AI Studio account, project permissions, or selected model in the browser window.',
+              },
+            );
+          }
           logger.info(
             {
               responseLength: extracted.responseText.length,
@@ -150,4 +160,11 @@ export class ResponseExtractor {
       throw new AiStudioBridgeError('EXTRACTION_FAILED', `AI Studio reported an error: ${text}`);
     }
   }
+}
+
+function isInlineErrorTurn(responseText: string): boolean {
+  const normalized = responseText.trim();
+  return /^error\s*\n\s*(?:Permission denied|You do not have permission|Quota exceeded|Rate limit|Something went wrong|Failed to)/i.test(
+    normalized,
+  );
 }

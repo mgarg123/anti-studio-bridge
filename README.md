@@ -1,6 +1,6 @@
 # AIStudio Bridge
 
-![Node.js >=22](https://img.shields.io/badge/Node.js-%3E%3D22-339933) ![TypeScript](https://img.shields.io/badge/TypeScript-ESM-3178C6) ![MCP](https://img.shields.io/badge/MCP-stdio%20v2-6E56CF) ![Playwright](https://img.shields.io/badge/Playwright-Chrome-2EAD33)
+![Node.js >=22](https://img.shields.io/badge/Node.js-%3E%3D22-339933) ![TypeScript](https://img.shields.io/badge/TypeScript-ESM-3178C6) ![MCP](https://img.shields.io/badge/MCP-stdio%20v2-6E56CF) ![Playwright](https://img.shields.io/badge/Playwright-Chrome-2EAD33) ![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
 
 **Local AI Engineering Delegation Platform** that bridges **Antigravity IDE** to **Google AI Studio** (`https://aistudio.google.com/`) through a local `stdio` MCP server and persistent Chrome Playwright automation—without depending on paid model APIs.
 
@@ -286,3 +286,7 @@ npx tsx tests/integration/live-aistudio.manual.ts
 - [Browser Automation Guide](docs/BROWSER_AUTOMATION.md) — Persistent Chrome profile, auth states, selector strategy, and live test instructions.
 - [Security Architecture](docs/SECURITY.md) — Threat model, secret filtering, path traversal protection, patch safety, and log redaction.
 - [Technical Decisions](docs/TECHNICAL_DECISIONS.md) — Design rationale for MCP SDK v2, `better-sqlite3`, stderr logging, real Chrome, async polling, and resilient selectors.
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
