@@ -150,6 +150,7 @@ describe('task-engine', () => {
       instructions: 'Focus on strict TypeScript types and zero any.',
     });
     expect(settingsStore.getSystemProfile('ts-architect')?.instructions).toContain('zero any');
+    expect(settingsStore.getSystemProfile('implementation-engineer')?.instructions).toContain('```json edit block');
     expect(() => settingsStore.deleteSystemProfile('code-reviewer')).toThrowError(AiStudioBridgeError);
     expect(settingsStore.deleteSystemProfile('ts-architect')).toEqual({ deletedId: 'ts-architect' });
 
@@ -314,6 +315,55 @@ describe('task-engine', () => {
 
       process.env['AISTUDIO_HEADLESS'] = 'false';
       expect(settings.getDefaults().headless).toBe(false);
+
+      // Verify JSON edit conversion + smart compact summary
+      const prepared = new TaskManager(taskStore, new TaskArtifactStore(paths), settings).prepareTask({
+        taskDescription: 'Update README.md',
+        taskType: 'code_generation',
+        repositoryRoot: repoRoot,
+        includedFiles: ['README.md'],
+        strictIncludedOnly: true,
+      });
+      const firstLine = fs.readFileSync(path.join(repoRoot, 'README.md'), 'utf8').split('\n')[0]!;
+      const manager = new TaskManager(taskStore, new TaskArtifactStore(paths), settings);
+      manager.beginSubmission(prepared.task.id, true);
+      manager.markGenerating(prepared.task.id, 'Gemini 4 Neon');
+      const completed = manager.completeTask(prepared.task.id, {
+        taskId: prepared.task.id,
+        modelUsed: 'Gemini 4 Neon',
+        thinkingLevel: 'High',
+        responseText: [
+          '```json',
+          JSON.stringify({
+            summary: 'Add subtitle to README',
+            files: [
+              {
+                path: 'README.md',
+                mode: 'edit',
+                edits: [{ target: firstLine, replacement: `${firstLine}\n` }],
+              },
+            ],
+          }),
+          '```',
+        ].join('\n'),
+        thinkingText: null,
+        durationMs: 1200,
+        appliedSettings: {
+          selectedModel: 'Gemini 4 Neon',
+          thinkingLevel: 'High',
+          availableThinkingLevels: ['Medium', 'High'],
+          systemInstructionsApplied: true,
+          toolsApplied: {},
+          advancedApplied: {},
+          warnings: [],
+        },
+        extractedAt: new Date().toISOString(),
+      });
+      expect(completed.patchPath).toBeTruthy();
+      const compact = new TaskArtifactStore(paths).readResult(completed, 'compact');
+      expect(compact.text).toContain('Summary: Add subtitle to README');
+      expect(compact.text).toContain('Patch Files:');
+      expect(compact.text).toContain('README.md [modify]');
     } finally {
       if (prevHeadless === undefined) {
         delete process.env['AISTUDIO_HEADLESS'];

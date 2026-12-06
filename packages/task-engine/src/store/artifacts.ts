@@ -1,6 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { extractUnifiedDiffFromResponse } from '@aistudio-bridge/patch-engine';
+import {
+  extractJsonPatchFromResponse,
+  extractPatchFromResponse,
+  extractUnifiedDiffFromResponse,
+  parseUnifiedDiff,
+  previewPatch,
+} from '@aistudio-bridge/patch-engine';
 import {
   type ContextManifest,
   type GenerationResult,
@@ -124,37 +130,52 @@ export class TaskArtifactStore {
     atomicWriteFileSync(resultCopyPath, responseContent);
 
     let patchPath: string | null = null;
-    const extractedDiff = extractUnifiedDiffFromResponse(result.responseText);
-    if (extractedDiff) {
-      patchPath = resolveSafeSubpath(this.paths.patchesDir, `${task.id}.patch`);
-      atomicWriteFileSync(patchPath, extractedDiff);
+    try {
+      const extracted = extractPatchFromResponse(
+        result.responseText,
+        task.repositoryRoot ?? undefined,
+      );
+      if (extracted) {
+        patchPath = resolveSafeSubpath(this.paths.patchesDir, `${task.id}.patch`);
+        atomicWriteFileSync(patchPath, extracted.patchText);
+      }
+    } catch {
+      // Fallback to raw unified diff if JSON edit conversion fails; preview_patch will surface exact mismatch
+      const fallbackDiff = extractUnifiedDiffFromResponse(result.responseText);
+      if (fallbackDiff) {
+        patchPath = resolveSafeSubpath(this.paths.patchesDir, `${task.id}.patch`);
+        atomicWriteFileSync(patchPath, fallbackDiff);
+      }
     }
 
     return { resultPath: responsePath, patchPath };
   }
 
-  public readPatch(task: TaskRecord): string {
+  public readPatch(task: TaskRecord, repositoryRootOverride?: string): string {
     const candidatePath =
       task.patchPath ?? resolveSafeSubpath(this.paths.patchesDir, `${task.id}.patch`);
     if (fs.existsSync(candidatePath)) {
       return fs.readFileSync(candidatePath, 'utf8');
     }
 
-    // Fallback: extract from stored response if available
+    // Fallback: extract unified diff or convert JSON edit payload from stored response
     const taskDir = this.getTaskDir(task.id);
     const responsePath = task.resultPath ?? path.join(taskDir, 'aistudio-response.md');
     if (fs.existsSync(responsePath)) {
       const responseText = fs.readFileSync(responsePath, 'utf8');
-      const extracted = extractUnifiedDiffFromResponse(responseText);
+      const extracted = extractPatchFromResponse(
+        responseText,
+        repositoryRootOverride ?? task.repositoryRoot ?? undefined,
+      );
       if (extracted) {
-        fs.writeFileSync(candidatePath, extracted, 'utf8');
-        return extracted;
+        atomicWriteFileSync(candidatePath, extracted.patchText);
+        return extracted.patchText;
       }
     }
 
     throw new AiStudioBridgeError(
       'NOT_FOUND',
-      `No unified diff patch found for task ${task.id}.`,
+      `No unified diff or JSON edit patch found for task ${task.id}.`,
     );
   }
 
@@ -221,10 +242,44 @@ export function buildCompactResultSummary(
     ),
   ).slice(0, 12);
 
-  // Strip fenced diff blocks from preview if patchPath already holds them
-  const proseForPreview = task.patchPath
+  const jsonPatch = extractJsonPatchFromResponse(trimmed);
+  let patchSummaryLines: string[] = [];
+  if (task.patchPath && fs.existsSync(task.patchPath)) {
+    try {
+      const patchText = fs.readFileSync(task.patchPath, 'utf8');
+      if (task.repositoryRoot && fs.existsSync(task.repositoryRoot)) {
+        const preview = previewPatch(patchText, task.repositoryRoot);
+        patchSummaryLines = [
+          `Patch Status: ${preview.canApplySafely ? 'READY (canApplySafely: true)' : `ISSUES (${preview.issues.map((i) => `${i.filePath}: ${i.code}`).join('; ')})`} (+${preview.totalInsertions}/-${preview.totalDeletions})`,
+          'Patch Files:',
+          ...preview.files.map(
+            (f) => `- ${f.path} [${f.kind}] (+${f.insertions}/-${f.deletions}, ${f.hunkCount} hunk(s))`,
+          ),
+        ];
+      } else {
+        const parsed = parseUnifiedDiff(patchText);
+        patchSummaryLines = [
+          `Patch Files (${parsed.files.length}):`,
+          ...parsed.files.map((f) => `- ${f.targetPath} [${f.kind}] (${f.hunks.length} hunk(s))`),
+        ];
+      }
+    } catch {
+      // Non-fatal if patch summary inspection fails
+    }
+  }
+
+  // Strip fenced diff/json-patch blocks from preview if patchPath already holds them
+  let proseForPreview = task.patchPath
     ? trimmed.replace(/```(?:diff|patch|udiff)[\s\S]*?```/gi, '[Unified diff saved to patch file]').trim()
     : trimmed;
+  if (task.patchPath && jsonPatch) {
+    proseForPreview = proseForPreview
+      .replace(/```(?:json|jsonc)?\s*\r?\n[\s\S]*?"files"[\s\S]*?```/gi, '[JSON edits converted to patch file]')
+      .trim();
+    if (proseForPreview.startsWith('{') && proseForPreview.includes('"files"')) {
+      proseForPreview = jsonPatch.summary ?? '[JSON edits converted to patch file]';
+    }
+  }
 
   const previewLimit = 900;
   const preview =
@@ -240,6 +295,12 @@ export function buildCompactResultSummary(
     `Full response: ${responsePath}`,
   ];
 
+  if (jsonPatch?.summary) {
+    parts.push('', `Summary: ${jsonPatch.summary}`);
+  }
+  if (patchSummaryLines.length > 0) {
+    parts.push('', ...patchSummaryLines);
+  }
   if (headings.length > 0) {
     parts.push('', 'Sections:', ...headings);
   }

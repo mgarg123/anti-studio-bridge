@@ -2,7 +2,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AiStudioClient, BrokerBrowserClient, startBrokerDaemon } from '@aistudio-bridge/browser';
+import {
+  AiStudioClient,
+  BrokerBrowserClient,
+  resolveMacAppBundlePath,
+  startBrokerDaemon,
+} from '@aistudio-bridge/browser';
 
 describe('AiStudioClient browser lifecycle and idle release', () => {
   const dirs: string[] = [];
@@ -118,7 +123,10 @@ describe('AiStudioClient browser lifecycle and idle release', () => {
     });
 
     const status = await client.launchForAuth({ forceHeaded: true });
-    expect(getPageSpy).toHaveBeenCalledWith(false);
+    expect(getPageSpy).toHaveBeenCalledWith({
+      headlessOverride: false,
+      backgroundOverride: false,
+    });
     expect(status.authState).toBe('login_required');
 
     await new Promise((resolve) => setTimeout(resolve, 110));
@@ -157,5 +165,19 @@ describe('AiStudioClient browser lifecycle and idle release', () => {
     } finally {
       await daemon.close();
     }
+  });
+
+  it('resolves macOS .app bundle paths for non-focus open -g Chrome launches', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aistudio-app-bundle-'));
+    dirs.push(tmpDir);
+
+    const fakeApp = path.join(tmpDir, 'Google Chrome.app');
+    const fakeBinDir = path.join(fakeApp, 'Contents', 'MacOS');
+    const fakeBin = path.join(fakeBinDir, 'Google Chrome');
+    fs.mkdirSync(fakeBinDir, { recursive: true });
+    fs.writeFileSync(fakeBin, '', 'utf8');
+
+    expect(resolveMacAppBundlePath(fakeBin)).toBe(fakeApp);
+    expect(resolveMacAppBundlePath('/usr/bin/chromium')).toBeNull();
   });
 });

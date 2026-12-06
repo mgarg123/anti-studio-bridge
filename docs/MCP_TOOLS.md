@@ -18,12 +18,13 @@ The AIStudio Bridge MCP server (`@aistudio-bridge/mcp-server`) runs over `stdio`
 ### Planning, Context & Execution
 - **`aistudio_route_task`**: Rule-based routing recommending preset, profile, thinking level, and context budget (`apply_settings?`).
 - **`aistudio_plan_task`**: Split oversized multi-module tasks into sequential budget-bounded sub-tasks.
-- **`aistudio_prepare_task`**: Scan `repository_root` deterministically (nested `.gitignore`, secret filtering/redaction, `oxc-parser` AST dependency graph + symbol slicing, `previous_task_id` dedup, `auto_route`), save bundle locally, and return compact manifest + `task_id`.
+- **`aistudio_prepare_task`**: Scan `repository_root` deterministically (nested `.gitignore`, secret filtering/redaction, `oxc-parser` AST dependency graph + symbol slicing, `previous_task_id` dedup, `strict_included_only`, `auto_route`), save bundle locally, and return compact manifest + `task_id`.
 - **`aistudio_inspect_context`**: Inspect `context-manifest.json`, `context-summary.md`, and optional prompt preview prior to submission.
 - **`aistudio_submit_task`**: Queue and execute a prepared task (`wait_for_completion?`, `priority?`, `continue_session?`, `timeout_ms?`, `force_resubmit?`).
+- **`aistudio_await_task`**: Long-poll up to `timeout_ms` (default 45s) for a running task to finish, returning immediately on completion with the compact result.
 - **`aistudio_cancel_task`**: Cancel a queued or in-flight task (clicks Stop in AI Studio if active).
 - **`aistudio_get_task_status`**: Poll SQLite task lifecycle state.
-- **`aistudio_get_result`**: Retrieve completed output in `compact` (default, structured summary) or `full` mode.
+- **`aistudio_get_result`**: Retrieve completed output in `compact` (default, structured summary + patch file list/validation status) or `full` mode.
 - **`aistudio_list_tasks`**: List recent tasks (`status?`, `limit?`).
 
 ### Patch Workflow & Verification

@@ -26,12 +26,12 @@ Use **AIStudio Bridge** (`aistudio_*` MCP tools) whenever a task requires heavy 
    - Call `aistudio_status` (leave `launch_browser` false unless verifying live browser auth).
    - Call `aistudio_list_models` only when discovering/changing available AI Studio models, and `aistudio_set_settings` to pick the user's preferred model/thinking level/profile.
 2. **Prepare deterministic context locally**:
-   - Use `aistudio_plan_task` if a task spans an oversized multi-package repository, or `aistudio_prepare_task` directly with `repository_root`, `task_type`, `task_description`, `auto_route: true` (for automatic preset/profile/budget selection), and optional `previous_task_id` (for follow-up dedup).
+   - Use `aistudio_plan_task` if a task spans an oversized multi-package repository, or `aistudio_prepare_task` directly with `repository_root`, `task_type`, `task_description`, `auto_route: true` (for automatic preset/profile/budget selection), `strict_included_only: true` (when passing exact `included_files` without padding extra repo files), and optional `previous_task_id` (for follow-up dedup).
    - Do **not** manually read dozens of repository files yourself before calling `aistudio_prepare_task`—the Context Engine handles scanning, nested `.gitignore`/secret filtering, AST symbol slicing, dependency ranking, and line-numbered bundling outside your context window.
    - Optionally call `aistudio_inspect_context` to verify the selected file manifest before submission.
 3. **Submit & retrieve compact output**:
-   - Call `aistudio_submit_task` with `task_id` (use `wait_for_completion: false` + `aistudio_get_task_status` polling for long High/Extra High thinking tasks; `continue_session: true` for same-thread follow-ups; `aistudio_cancel_task` if aborting).
-   - Call `aistudio_get_result` with `mode: "compact"` by default. Only request `mode: "full"` or read `aistudio://tasks/{taskId}/response` if essential details are missing.
+   - Call `aistudio_submit_task` with `task_id` (use `wait_for_completion: false` + `aistudio_await_task` long-poll for long High thinking tasks; `continue_session: true` for same-thread follow-ups; `aistudio_cancel_task` if aborting).
+   - Call `aistudio_get_result` with `mode: "compact"` by default (includes summary, changed file list, and patch validation status). Only request `mode: "full"` or read `aistudio://tasks/{taskId}/response` if essential details are missing.
 4. **Review, apply & verify patches safely**:
    - Never modify files automatically from raw model text.
    - Call `aistudio_preview_patch` first to validate paths, symlinks, hunks, and git cleanliness.

@@ -8,6 +8,7 @@ import {
 } from '@aistudio-bridge/shared';
 import {
   applyPatchSafely,
+  extractPatchFromResponse,
   previewPatch,
   rollbackPatch,
   runPostPatchVerification,
@@ -33,7 +34,9 @@ export function registerPatchTools(server: McpServer, ctx: AiStudioRuntimeContex
             'repository_root is required to preview and validate a patch.',
           );
         }
-        const patchText = input.patch_text ?? ctx.artifactStore.readPatch(task);
+        const patchText = input.patch_text
+          ? (extractPatchFromResponse(input.patch_text, repoRoot)?.patchText ?? input.patch_text)
+          : ctx.artifactStore.readPatch(task, repoRoot);
         const preview = previewPatch(patchText, repoRoot, {
           allowDirtyFiles: input.allow_dirty,
         });
@@ -73,7 +76,9 @@ export function registerPatchTools(server: McpServer, ctx: AiStudioRuntimeContex
             'repository_root is required to apply a patch.',
           );
         }
-        const patchText = input.patch_text ?? ctx.artifactStore.readPatch(task);
+        const patchText = input.patch_text
+          ? (extractPatchFromResponse(input.patch_text, repoRoot)?.patchText ?? input.patch_text)
+          : ctx.artifactStore.readPatch(task, repoRoot);
         const result = applyPatchSafely({
           taskId: task.id,
           patchText,

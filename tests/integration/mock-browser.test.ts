@@ -11,6 +11,7 @@ import {
   AiStudioSettingsManager,
   BrowserSessionManager,
   PromptSubmitter,
+  ResponseExtractor,
   resolveChromeExecutable,
 } from '@aistudio-bridge/browser';
 
@@ -193,4 +194,27 @@ describe('browser automation against mock AI Studio fixture', () => {
       await browser.close();
     }
   }, 20_000);
+
+  it('excludes Thought accordion DOM nodes when extracting visible model response', async () => {
+    const browser = await chromium.launch({
+      headless: true,
+      ...(executablePath ? { executablePath } : {}),
+    });
+    try {
+      const page = await browser.newPage();
+      await page.setContent(`
+        <ms-chat-turn data-turn-role="model">
+          <ms-thought-chunk>auto_awesome\nThought\nInternal reasoning trace</ms-thought-chunk>
+          <div class="answer">Visible final answer</div>
+        </ms-chat-turn>
+      `);
+      const extractor = new ResponseExtractor();
+      const extracted = await extractor.tryExtractLatestTurn(page, 0);
+      expect(extracted).not.toBeNull();
+      expect(extracted!.thinkingText).toContain('Internal reasoning trace');
+      expect(extracted!.responseText).toBe('Visible final answer');
+    } finally {
+      await browser.close();
+    }
+  });
 });

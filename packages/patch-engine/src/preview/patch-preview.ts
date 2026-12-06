@@ -1,4 +1,4 @@
-import { parseUnifiedDiff } from '../parser/diff-parser.js';
+import { parseUnifiedDiff, repairHunkCounts } from '../parser/diff-parser.js';
 import {
   type FileValidationIssue,
   validateParsedPatch,
@@ -26,9 +26,10 @@ export interface PatchPreviewResult {
 export function previewPatch(
   patchText: string,
   repositoryRoot: string,
-  options?: { allowDirtyFiles?: boolean },
+  options?: { allowDirtyFiles?: boolean; repairHunks?: boolean },
 ): PatchPreviewResult {
-  const parsed = parseUnifiedDiff(patchText);
+  const rawParsed = parseUnifiedDiff(patchText);
+  const parsed = options?.repairHunks === false ? rawParsed : repairHunkCounts(rawParsed);
   const validation = validateParsedPatch(parsed, repositoryRoot, options);
 
   let totalInsertions = 0;

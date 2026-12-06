@@ -66,6 +66,7 @@ export interface SystemInstructionProfile {
   description: string;
   instructions: string;
   builtIn: boolean;
+  customized?: boolean;
 }
 
 export interface ConfigurationPreset {

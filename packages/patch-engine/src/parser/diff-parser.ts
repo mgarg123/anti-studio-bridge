@@ -28,20 +28,76 @@ export interface ParsedPatch {
   rawPatch: string;
 }
 
-const FENCED_DIFF_RE = /```(?:diff|patch|udiff)\s*\r?\n([\s\S]*?)```/gi;
 const HUNK_HEADER_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$/;
+
+/**
+ * Extracts fenced diff blocks using line-by-line fence depth/char tracking so inner backticks
+ * (or backtick lines inside markdown diffs) do not prematurely truncate extraction.
+ */
+function extractFencedDiffBlocks(responseText: string): string[] {
+  const lines = responseText.split(/\r?\n/);
+  const blocks: string[] = [];
+  let inFence = false;
+  let fenceLen = 0;
+  let isDiffFence = false;
+  let buffer: string[] = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (!inFence) {
+      const openMatch = /^(`{3,})\s*(diff|patch|udiff)\s*$/i.exec(line.trim());
+      if (openMatch) {
+        inFence = true;
+        fenceLen = openMatch[1]!.length;
+        isDiffFence = true;
+        buffer = [];
+      }
+      continue;
+    }
+
+    const closeMatch = /^(`{3,})\s*$/.exec(line.trim());
+    if (closeMatch && closeMatch[1]!.length >= fenceLen) {
+      // Only close if the following line does not clearly continue the unified diff
+      const nextLine = lines[i + 1];
+      const continuesDiff =
+        nextLine !== undefined &&
+        (/^[+\-\\]/.test(nextLine) ||
+          nextLine.startsWith('@@ ') ||
+          nextLine.startsWith('diff --git ') ||
+          (nextLine.startsWith('--- ') && (lines[i + 2]?.startsWith('+++ ') ?? false)));
+      if (!continuesDiff) {
+        if (isDiffFence) {
+          const body = buffer.join('\n').trim();
+          if (body && (body.includes('--- ') || body.includes('diff --git'))) {
+            blocks.push(body);
+          }
+        }
+        inFence = false;
+        isDiffFence = false;
+        buffer = [];
+        continue;
+      }
+    }
+
+    buffer.push(line);
+  }
+
+  // Handle unclosed trailing diff fence gracefully
+  if (inFence && isDiffFence && buffer.length > 0) {
+    const body = buffer.join('\n').trim();
+    if (body && (body.includes('--- ') || body.includes('diff --git'))) {
+      blocks.push(body);
+    }
+  }
+
+  return blocks;
+}
 
 /**
  * Extracts unified diff content from a Markdown response or raw diff string.
  */
 export function extractUnifiedDiffFromResponse(responseText: string): string | null {
-  const blocks: string[] = [];
-  for (const match of responseText.matchAll(FENCED_DIFF_RE)) {
-    const body = match[1]?.trim();
-    if (body && (body.includes('--- ') || body.includes('diff --git'))) {
-      blocks.push(body);
-    }
-  }
+  const blocks = extractFencedDiffBlocks(responseText);
 
   if (blocks.length > 0) {
     return `${blocks.join('\n\n')}\n`;
@@ -60,8 +116,6 @@ export function extractUnifiedDiffFromResponse(responseText: string): string | n
 
   const collected: string[] = [];
   let inHunk = false;
-  let remOld = 0;
-  let remNew = 0;
 
   for (let i = startIdx; i < lines.length; i++) {
     const line = lines[i]!;
@@ -78,34 +132,34 @@ export function extractUnifiedDiffFromResponse(responseText: string): string | n
       continue;
     }
 
-    const hunkMatch = HUNK_HEADER_RE.exec(line);
-    if (hunkMatch) {
+    if (HUNK_HEADER_RE.test(line)) {
       inHunk = true;
-      remOld = hunkMatch[2] !== undefined ? Number(hunkMatch[2]) : 1;
-      remNew = hunkMatch[4] !== undefined ? Number(hunkMatch[4]) : 1;
       collected.push(line);
       continue;
     }
 
     if (inHunk) {
-      if (line === '\\ No newline at end of file') {
+      if (
+        line === '\\ No newline at end of file' ||
+        line.startsWith('+') ||
+        line.startsWith('-') ||
+        line.startsWith(' ')
+      ) {
         collected.push(line);
         continue;
       }
-      if (remOld > 0 || remNew > 0) {
-        if (line.startsWith('+')) {
-          remNew -= 1;
-          collected.push(line);
-          continue;
-        }
-        if (line.startsWith('-')) {
-          remOld -= 1;
-          collected.push(line);
-          continue;
-        }
-        if (line.startsWith(' ') || line === '') {
-          remOld -= 1;
-          remNew -= 1;
+      if (line === '') {
+        // Blank line could be a context line inside the hunk or a separator before next file/prose
+        const nextLine = lines[i + 1];
+        if (
+          nextLine !== undefined &&
+          (nextLine.startsWith('+') ||
+            nextLine.startsWith('-') ||
+            nextLine.startsWith(' ') ||
+            nextLine.startsWith('@@ ') ||
+            nextLine.startsWith('diff --git ') ||
+            (nextLine.startsWith('--- ') && (lines[i + 2]?.startsWith('+++ ') ?? false)))
+        ) {
           collected.push(line);
           continue;
         }
@@ -226,8 +280,20 @@ export function parseUnifiedDiff(patchText: string): ParsedPatch {
           continue;
         }
 
-        // If hunk counts are already satisfied and we hit an empty separator line, stop this hunk
-        if (hLine === '' && seenOld >= oldCount && seenNew >= newCount) {
+        // Only stop on an empty separator line if header counts are satisfied and the next line is not a hunk line
+        const nextHunkLine = lines[i + 1];
+        const nextIsBoundary =
+          nextHunkLine === undefined ||
+          nextHunkLine.startsWith('@@ ') ||
+          nextHunkLine.startsWith('diff --git ') ||
+          (nextHunkLine.startsWith('--- ') && (lines[i + 2]?.startsWith('+++ ') ?? false));
+        const nextContinuesHunk =
+          !nextIsBoundary &&
+          (nextHunkLine.startsWith('+') ||
+            nextHunkLine.startsWith('-') ||
+            nextHunkLine.startsWith(' ') ||
+            nextHunkLine === '\\ No newline at end of file');
+        if (hLine === '' && seenOld >= oldCount && seenNew >= newCount && !nextContinuesHunk) {
           break;
         }
 
@@ -287,6 +353,67 @@ export function parseUnifiedDiff(patchText: string): ParsedPatch {
     files,
     rawPatch: `${normalized}\n`,
   };
+}
+
+/**
+ * Recomputes `@@ -oldStart,oldCount +newStart,newCount @@` line counts from the actual hunk
+ * body lines so minor LLM line-counting mistakes do not fail valid diffs.
+ */
+export function repairHunkCounts(parsed: ParsedPatch): ParsedPatch {
+  const repairedFiles: ParsedFilePatch[] = parsed.files.map((file) => {
+    const repairedHunks: DiffHunk[] = file.hunks.map((hunk) => {
+      let actualOld = 0;
+      let actualNew = 0;
+      for (const line of hunk.lines) {
+        if (line.type === 'context') {
+          actualOld += 1;
+          actualNew += 1;
+        } else if (line.type === 'delete') {
+          actualOld += 1;
+        } else if (line.type === 'add') {
+          actualNew += 1;
+        }
+      }
+      const match = HUNK_HEADER_RE.exec(hunk.header);
+      const suffix = match?.[5] ?? '';
+      const header = `@@ -${hunk.oldStart},${actualOld} +${hunk.newStart},${actualNew} @@${suffix}`;
+      return {
+        ...hunk,
+        oldCount: actualOld,
+        newCount: actualNew,
+        header,
+      };
+    });
+
+    return {
+      ...file,
+      hunks: repairedHunks,
+    };
+  });
+
+  return {
+    files: repairedFiles,
+    rawPatch: formatParsedPatch(repairedFiles),
+  };
+}
+
+export function recountUnifiedDiff(patchText: string): string {
+  return repairHunkCounts(parseUnifiedDiff(patchText)).rawPatch;
+}
+
+function formatParsedPatch(files: ParsedFilePatch[]): string {
+  const chunks: string[] = [];
+  for (const file of files) {
+    chunks.push(...file.rawHeaderLines);
+    for (const hunk of file.hunks) {
+      chunks.push(hunk.header);
+      for (const line of hunk.lines) {
+        const prefix = line.type === 'context' ? ' ' : line.type === 'add' ? '+' : '-';
+        chunks.push(`${prefix}${line.content}`);
+      }
+    }
+  }
+  return `${chunks.join('\n')}\n`;
 }
 
 function parseDiffPath(raw: string): string {

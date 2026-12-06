@@ -5,9 +5,11 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   applyPatchSafely,
+  extractPatchFromResponse,
   extractUnifiedDiffFromResponse,
   parseUnifiedDiff,
   previewPatch,
+  recountUnifiedDiff,
   rollbackPatch,
   runPostPatchVerification,
 } from '@aistudio-bridge/patch-engine';
@@ -139,7 +141,7 @@ describe('patch-engine', () => {
     expect(envPreview.valid).toBe(false);
     expect(envPreview.issues.some((i) => i.code === 'FORBIDDEN_TARGET')).toBe(true);
 
-    // Hunk count mismatch
+    // Hunk count mismatch detected in strict mode, and auto-repaired by default
     const badHunk = [
       '--- a/src/math.ts',
       '+++ b/src/math.ts',
@@ -149,9 +151,14 @@ describe('patch-engine', () => {
       '+  return a + b + 0;',
       ' }',
     ].join('\n');
-    expect(previewPatch(badHunk, repoDir).issues.some((i) => i.code === 'HUNK_COUNT_MISMATCH')).toBe(
-      true,
-    );
+    expect(
+      previewPatch(badHunk, repoDir, { repairHunks: false }).issues.some(
+        (i) => i.code === 'HUNK_COUNT_MISMATCH',
+      ),
+    ).toBe(true);
+    const repairedPreview = previewPatch(badHunk, repoDir);
+    expect(repairedPreview.valid).toBe(true);
+    expect(recountUnifiedDiff(badHunk)).toContain('@@ -1,3 +1,3 @@');
 
     // Uncommitted local change protection
     fs.writeFileSync(
@@ -275,5 +282,80 @@ describe('patch-engine', () => {
         npmScript: 'test; rm -rf /',
       }),
     ).rejects.toThrowError(AiStudioBridgeError);
+  });
+
+  it('converts multi-file JSON search/replace edits into exact unified diffs and does not truncate undercounted raw diffs', () => {
+    const { repoDir, patchesDir } = initTempGitRepo();
+    roots.push(path.dirname(repoDir));
+
+    const jsonResponse = [
+      'Here are the changes:',
+      '```json',
+      JSON.stringify({
+        summary: 'Update math add() and create mul.ts',
+        files: [
+          {
+            path: 'src/math.ts',
+            mode: 'edit',
+            edits: [
+              {
+                target: '  return a + b;',
+                replacement: '  return a + b + 0;',
+              },
+            ],
+          },
+          {
+            path: 'src/mul.ts',
+            mode: 'create',
+            content: 'export function mul(a: number, b: number): number {\n  return a * b;\n}\n',
+          },
+        ],
+      }),
+      '```',
+    ].join('\n');
+
+    const converted = extractPatchFromResponse(jsonResponse, repoDir);
+    expect(converted).not.toBeNull();
+    expect(converted!.format).toBe('json_edits');
+    expect(converted!.summary).toBe('Update math add() and create mul.ts');
+
+    const preview = previewPatch(converted!.patchText, repoDir);
+    expect(preview.valid).toBe(true);
+    expect(preview.canApplySafely).toBe(true);
+    expect(preview.files.map((f) => f.path)).toEqual(['src/math.ts', 'src/mul.ts']);
+
+    const applied = applyPatchSafely({
+      taskId: 'task_json_1',
+      patchText: converted!.patchText,
+      repositoryRoot: repoDir,
+      patchesDir,
+      approved: true,
+    });
+    expect(applied.modifiedFiles).toEqual(['src/math.ts']);
+    expect(applied.createdFiles).toEqual(['src/mul.ts']);
+    expect(fs.readFileSync(path.join(repoDir, 'src/math.ts'), 'utf8')).toContain('return a + b + 0;');
+
+    // Rollback before testing raw undercounted multi-file diff extraction
+    rollbackPatch('task_json_1', patchesDir, repoDir);
+
+    const undercountedRawDiff = [
+      '--- a/src/math.ts',
+      '+++ b/src/math.ts',
+      '@@ -1,1 +1,1 @@',
+      ' export function add(a: number, b: number): number {',
+      '-  return a + b;',
+      '+  return a + b + 1;',
+      ' }',
+      '--- /dev/null',
+      '+++ b/src/second.ts',
+      '@@ -0,0 +1,1 @@',
+      '+export const second = 2;',
+    ].join('\n');
+
+    const extractedRaw = extractUnifiedDiffFromResponse(undercountedRawDiff);
+    expect(extractedRaw).toContain('+++ b/src/second.ts');
+    const rawPreview = previewPatch(extractedRaw!, repoDir);
+    expect(rawPreview.valid).toBe(true);
+    expect(rawPreview.files.map((f) => f.path)).toEqual(['src/math.ts', 'src/second.ts']);
   });
 });

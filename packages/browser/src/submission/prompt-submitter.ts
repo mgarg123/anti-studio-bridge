@@ -32,6 +32,18 @@ export class PromptSubmitter {
       throw new AiStudioBridgeError('TASK_CANCELLED', 'Task was cancelled before prompt submission.');
     }
 
+    // Clear any orphaned generation still running on the active tab before submitting
+    const lingeringStop = await findFirstVisibleLocator(
+      page,
+      AI_STUDIO_SELECTORS.stopButtonCandidates,
+      250,
+    );
+    if (lingeringStop) {
+      logger.warn('Active generation detected before new submission; clicking Stop to clear tab state');
+      await lingeringStop.click().catch(() => undefined);
+      await page.waitForTimeout(400);
+    }
+
     const previousTurnCount = await this.countModelTurns(page);
 
     const input = await findFirstVisibleLocator(

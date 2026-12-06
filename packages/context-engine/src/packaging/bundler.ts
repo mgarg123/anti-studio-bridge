@@ -21,6 +21,7 @@ export interface BuildContextBundleInput {
   configDir?: string;
   maxFilesInBundle?: number;
   sliceLargeFiles?: boolean;
+  strictIncludedOnly?: boolean;
   previousFileHashes?: Map<string, string>;
 }
 
@@ -73,13 +74,20 @@ export class ContextEngine {
     const remainingBudget = Math.max(256, input.budgetTokens - preambleTokens - 120);
 
     const relevantCandidates = ranked.filter((r) => r.score >= 12);
-    const candidatePool: RankedFile[] =
-      relevantCandidates.length > 0 ? relevantCandidates : ranked.slice(0, Math.min(10, ranked.length));
+    let candidatePool: RankedFile[];
+    if (input.strictIncludedOnly && explicitSet.size > 0) {
+      candidatePool = ranked.filter((r) => explicitSet.has(r.file.relativePath));
+    } else {
+      candidatePool =
+        relevantCandidates.length > 0
+          ? relevantCandidates
+          : ranked.slice(0, Math.min(10, ranked.length));
 
-    if (relevantCandidates.length === 0 && scanResult.files.length > 0) {
-      warnings.push(
-        'No strong keyword matches found; selected top entrypoint/config files. Use included_files to target specific paths.',
-      );
+      if (relevantCandidates.length === 0 && scanResult.files.length > 0) {
+        warnings.push(
+          'No strong keyword matches found; selected top entrypoint/config files. Use included_files to target specific paths.',
+        );
+      }
     }
 
     const selectedEntries: ContextFileEntry[] = [];
@@ -270,7 +278,9 @@ function buildPromptPreamble(taskType: TaskType, description: string): string {
     '- Include appropriate error handling.',
     '- Include tests where appropriate.',
     '- Explain important architectural decisions.',
-    '- Return complete, applicable changes in unified diff format (` ```diff ` block with `--- a/...` and `+++ b/...` headers).',
+    '- Return complete, directly applicable changes using either:',
+    '  1. A ```json block matching `{ "summary": "...", "files": [{ "path": "relative/path", "mode": "edit", "edits": [{ "target": "exact old lines", "replacement": "new lines" }] }] }` (use `"mode": "overwrite"` or `"create"` with `"content"` for new/small files, or `"delete"` to remove a file), OR',
+    '  2. A valid unified diff (` ```diff ` block with `--- a/...` and `+++ b/...` headers).',
   ].join('\n');
 
   const instructionsByType: Partial<Record<TaskType, string>> = {

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import {
+  AwaitTaskInputSchema,
   GetResultInputSchema,
   ListTasksInputSchema,
   AiStudioBridgeError,
@@ -120,6 +121,7 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
           ...(effectiveBudget ? { contextBudget: effectiveBudget } : {}),
           ...(input.previous_task_id ? { previousTaskId: input.previous_task_id } : {}),
           sliceLargeFiles: input.slice_large_files,
+          strictIncludedOnly: input.strict_included_only,
           ...(input.title ? { title: input.title } : {}),
         });
 
@@ -272,7 +274,7 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
             status: 'SUBMITTING',
             queuePosition: queued.position,
             message:
-              'Task queued for execution. Poll aistudio_get_task_status and retrieve via aistudio_get_result.',
+              'Task queued for execution. Call aistudio_await_task to wait efficiently (or poll aistudio_get_task_status + aistudio_get_result).',
           });
         }
 
@@ -314,6 +316,86 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
         return {
           content: [{ type: 'text' as const, text: compact.text }],
         };
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    'aistudio_await_task',
+    {
+      title: 'Await AIStudio Task Completion',
+      description:
+        'Wait up to timeout_ms (default 45s) for a running task to finish, returning immediately on completion with the compact result.',
+      inputSchema: AwaitTaskInputSchema,
+    },
+    async ({ task_id, timeout_ms, poll_interval_ms }, toolCtx) => {
+      try {
+        const startedAt = Date.now();
+        const deadline = startedAt + timeout_ms;
+        const progressToken = toolCtx?.mcpReq?._meta?.progressToken;
+        const reqSignal = toolCtx?.mcpReq?.signal;
+        let lastStatus = '';
+
+        while (true) {
+          const task = ctx.taskStore.getTaskOrThrow(task_id);
+
+          if (task.status === 'COMPLETED') {
+            const compact = ctx.artifactStore.readResult(task, 'compact');
+            return {
+              content: [{ type: 'text' as const, text: compact.text }],
+            };
+          }
+
+          if (task.status === 'FAILED' || task.status === 'CANCELLED') {
+            return jsonTextResult({
+              completed: true,
+              task_id: task.id,
+              status: task.status,
+              error: task.error ?? null,
+            });
+          }
+
+          if (progressToken !== undefined && task.status !== lastStatus) {
+            lastStatus = task.status;
+            void toolCtx.mcpReq
+              .notify({
+                method: 'notifications/progress',
+                params: {
+                  progressToken,
+                  progress: task.status === 'GENERATING' ? 50 : 20,
+                  total: 100,
+                  message: `Task ${task.id}: ${task.status}`,
+                },
+              })
+              .catch(() => undefined);
+          }
+
+          if (Date.now() >= deadline || reqSignal?.aborted) {
+            return jsonTextResult({
+              completed: false,
+              task_id: task.id,
+              status: task.status,
+              elapsedMs: Date.now() - startedAt,
+              message:
+                'Task is still running; call aistudio_await_task again to continue waiting.',
+            });
+          }
+
+          await new Promise<void>((resolve) => {
+            const waitMs = Math.min(poll_interval_ms, Math.max(50, deadline - Date.now()));
+            const timer = setTimeout(() => {
+              reqSignal?.removeEventListener('abort', onAbort);
+              resolve();
+            }, waitMs);
+            const onAbort = () => {
+              clearTimeout(timer);
+              resolve();
+            };
+            reqSignal?.addEventListener('abort', onAbort, { once: true });
+          });
+        }
       } catch (err) {
         return errorResult(err);
       }

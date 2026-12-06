@@ -22,6 +22,7 @@ export interface PrepareTaskParams {
   contextBudget?: number;
   previousTaskId?: string;
   sliceLargeFiles?: boolean;
+  strictIncludedOnly?: boolean;
   title?: string;
 }
 
@@ -64,6 +65,7 @@ export class TaskManager {
         budgetTokens,
         configDir: this.configDir,
         sliceLargeFiles: params.sliceLargeFiles,
+        strictIncludedOnly: params.strictIncludedOnly,
         previousFileHashes,
       });
       promptText = bundle.promptText;

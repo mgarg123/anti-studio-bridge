@@ -226,8 +226,11 @@ export class AiStudioClient implements AiStudioBrowserClient {
 
   public async launchForAuth(options?: { forceHeaded?: boolean }): Promise<BrowserHealthStatus> {
     return this.withBrowserLock('launchForAuth', async () => {
-      const headlessOverride = options?.forceHeaded ? false : undefined;
-      const page = await this.session.getPage(headlessOverride);
+      const page = await this.session.getPage(
+        options?.forceHeaded
+          ? { headlessOverride: false, backgroundOverride: false }
+          : undefined,
+      );
       try {
         await this.navigator.ensurePlayground(page, false);
       } catch {

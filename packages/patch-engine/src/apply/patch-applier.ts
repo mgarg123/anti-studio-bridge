@@ -6,7 +6,7 @@ import {
   ensureDirExists,
   resolveSafeSubpath,
 } from '@aistudio-bridge/shared';
-import { parseUnifiedDiff } from '../parser/diff-parser.js';
+import { parseUnifiedDiff, repairHunkCounts } from '../parser/diff-parser.js';
 import {
   applyHunksInMemory,
   splitLinesPreservingStructure,
@@ -20,6 +20,7 @@ export interface ApplyPatchOptions {
   patchesDir: string;
   approved: boolean;
   allowDirtyFiles?: boolean;
+  repairHunks?: boolean;
 }
 
 export interface BackupEntry {
@@ -65,7 +66,8 @@ export function applyPatchSafely(options: ApplyPatchOptions): ApplyPatchResult {
   }
 
   const resolvedRoot = path.resolve(options.repositoryRoot);
-  const parsed = parseUnifiedDiff(options.patchText);
+  const rawParsed = parseUnifiedDiff(options.patchText);
+  const parsed = options.repairHunks === false ? rawParsed : repairHunkCounts(rawParsed);
   const validation = validateParsedPatch(parsed, resolvedRoot, {
     allowDirtyFiles: options.allowDirtyFiles,
   });

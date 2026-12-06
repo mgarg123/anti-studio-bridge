@@ -75,6 +75,10 @@ export class ResponseExtractor {
           );
           return extracted;
         }
+      } else {
+        // Reset stability if generation resumed or answer body is still empty (e.g. only Thought block rendered so far)
+        lastSnapshot = '';
+        stableCount = 0;
       }
 
       await page.waitForTimeout(700);
@@ -96,12 +100,29 @@ export class ResponseExtractor {
     }
 
     const thinkingText = await this.extractThoughtText(turnLocator);
-    const fullText = (await turnLocator.innerText().catch(() => '')).trim();
-    if (!fullText) {
-      return null;
+    const thoughtSelectors = AI_STUDIO_SELECTORS.thoughtBlockCandidates;
+    const rawAnswerText = await turnLocator
+      .evaluate((el, selectors) => {
+        const clone = el.cloneNode(true) as HTMLElement;
+        for (const sel of selectors) {
+          try {
+            clone.querySelectorAll(sel).forEach((node) => node.remove());
+          } catch {
+            // Ignore invalid selector in clone cleanup
+          }
+        }
+        return (clone.innerText || clone.textContent || '').trim();
+      }, [...thoughtSelectors])
+      .catch(async () => (await turnLocator.innerText().catch(() => '')).trim());
+
+    if (!rawAnswerText) {
+      return {
+        responseText: '',
+        thinkingText,
+      };
     }
 
-    let responseText = fullText;
+    let responseText = rawAnswerText;
     if (thinkingText && responseText.startsWith(thinkingText)) {
       responseText = responseText.slice(thinkingText.length).trim();
     }
@@ -109,6 +130,7 @@ export class ResponseExtractor {
     // Strip common UI chrome labels from turn container and code-block toolbars
     responseText = responseText
       .replace(/^Model(?:\s+\d{1,2}:\d{2}(?:\s*[AP]M)?)?\s*\n+/i, '')
+      .replace(/^(?:auto_awesome\s*\n\s*)?Thoughts?(?:\s*\n\s*Expand to view model thoughts)?\s*(?:\n|$)/i, '')
       .replace(/(?:^|\n)code\n[^\n]{1,30}\ndownload\n(?:expand_less|expand_more)(?:\ncontent_copy)?\n/gi, '\n')
       .replace(/\n(thumb_up|thumb_down|content_copy|more_vert|Copy code)(\s*\n|$)/g, '\n')
       .trim();

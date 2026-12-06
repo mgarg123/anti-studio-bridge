@@ -275,4 +275,21 @@ describe('context-engine', () => {
     expect(deps).toContain('src/realDep.ts');
     expect(deps).not.toContain('src/fakeDep.ts');
   });
+
+  it('strictIncludedOnly omits auto-discovered padding files outside includedFiles', () => {
+    const repo = createTempRepo();
+    dirs.push(repo);
+
+    const engine = new ContextEngine();
+    const res = engine.buildBundle({
+      repositoryRoot: repo,
+      taskDescription: 'Inspect handleAuth and tokenVerifier',
+      taskType: 'code_review',
+      includedFiles: ['src/tokenVerifier.ts'],
+      strictIncludedOnly: true,
+      budgetTokens: 32000,
+    });
+
+    expect(res.manifest.files.map((f) => f.relativePath)).toEqual(['src/tokenVerifier.ts']);
+  });
 });

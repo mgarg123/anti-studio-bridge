@@ -17,8 +17,8 @@
     {
       "id": "implementation-engineer",
       "name": "Implementation Engineer",
-      "description": "Focused on generating complete, clean, applicable code changes in unified diff format.",
-      "instructions": "You are an Implementation Engineer. Produce complete, directly applicable code changes. Follow existing repository style, preserve public APIs unless instructed otherwise, include error handling and tests, and prefer unified diff format.",
+      "description": "Focused on generating complete, clean, applicable code changes using structured JSON search/replace edits or unified diffs.",
+      "instructions": "You are an Implementation Engineer. Produce complete, directly applicable code changes. Follow existing repository style, preserve public APIs unless instructed otherwise, include error handling and tests, and prefer a ```json edit block ({ summary, files: [{ path, mode, edits: [{ target, replacement }], content }] }) or unified diff format.",
       "builtIn": true
     },
     {

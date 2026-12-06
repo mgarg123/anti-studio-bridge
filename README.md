@@ -26,7 +26,7 @@ AIStudio Bridge lets you offload heavy multi-file reasoning, architecture analys
 - **Minimize Antigravity quota usage**: Deterministic repository scanning, `oxc-parser` AST dependency ranking and symbol slicing, token estimation, task persistence, and patch validation all run locally outside Antigravity's reasoning loop.
 - **Zero paid LLM API dependency**: Never calls Gemini, OpenAI, or other external inference APIs. All inference runs in your real Google Chrome session at `https://aistudio.google.com/`.
 - **Dynamic model & Run Settings discovery**: Discovers whatever models, thinking levels, tools, and advanced settings are currently exposed in your Google AI Studio UI (`list-models` / `discover-settings`) instead of hardcoding model IDs.
-- **Safe unified-diff Patch Engine**: Extracts unified diffs from model output, validates path containment, symlink safety, hunk integrity, and `git status` cleanliness, requires explicit user approval (`approved: true`) before modifying files, and creates backup snapshots for rollback.
+- **Safe Patch Engine**: Extracts unified diffs (with automatic hunk-count repair) or structured JSON search/replace edits (`{ files: [{ path, mode, edits, content }] }`) converted locally into unified diffs, validates path containment, symlink safety, hunk integrity, and `git status` cleanliness, requires explicit user approval (`approved: true`) before modifying files, and creates backup snapshots for rollback.
 - **Globally reusable across repositories**: Installs once into `~/.gemini/config/` (MCP server config + delegation skill) and handles tasks for any local repository.
 
 ## How It Works & Architecture
@@ -121,6 +121,7 @@ Copy `.env.example` to `.env` if you want to override runtime paths, browser exe
 | `AISTUDIO_CHROME_PATH` | `"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"` | Path to the local Google Chrome executable (macOS default shown). |
 | `AISTUDIO_DATA_DIR` | `"./data"` | Override the local data directory for SQLite, tasks, patches, and `browser-profile/` (defaults to `<repo>/data`). |
 | `AISTUDIO_HEADLESS` | `"false"` | Run Chrome headless; `"false"` is recommended for initial `auth` (`true` / `1` supported once signed in). |
+| `AISTUDIO_BACKGROUND_LAUNCH` | `"true"` | On macOS, launch headed Chrome in the background (`open -g -n`) without stealing window focus (ignored for `auth`). |
 | `AISTUDIO_BROWSER_IDLE_TIMEOUT_MS` | `"120000"` | Automatically close idle Chrome context after N ms to release the `data/browser-profile/` lock (`0` disables). |
 | `AISTUDIO_DISABLE_BROKER` | `"0"` | Set to `"1"` to bypass the shared Unix-socket browser broker daemon and run Chrome in-process. |
 | `AISTUDIO_LOG_LEVEL` | `"info"` | Pino logging level: `trace \| debug \| info \| warn \| error`. |
@@ -143,12 +144,12 @@ AIStudio Bridge ships with an Antigravity delegation skill at [`.agents/skills/a
    - Optionally call `aistudio_list_models`, `aistudio_discover_settings`, or `aistudio_set_settings` to choose a model, thinking level, profile, or preset.
 2. **Plan or prepare context deterministically**:
    - For oversized multi-package repositories, call `aistudio_plan_task` to split work into budget-bounded sequential sub-tasks.
-   - Call `aistudio_prepare_task` with `repository_root`, `task_type`, `task_description`, optional `auto_route: true` (automatic preset/profile/budget selection), and optional `previous_task_id` (skips unchanged files in follow-ups).
+   - Call `aistudio_prepare_task` with `repository_root`, `task_type`, `task_description`, optional `auto_route: true` (automatic preset/profile/budget selection), optional `strict_included_only: true` (skip padding extra repo files beyond `included_files`), and optional `previous_task_id` (skips unchanged files in follow-ups).
    - Optionally inspect the selected manifest and summary before submission with `aistudio_inspect_context`.
-3. **Submit & poll**:
-   - Call `aistudio_submit_task` with `task_id`. Use `wait_for_completion: false` + `aistudio_get_task_status` polling for long `High` / `Extra High` thinking tasks, `continue_session: true` to reuse the active AI Studio thread, or `aistudio_cancel_task` to abort.
+3. **Submit & await**:
+   - Call `aistudio_submit_task` with `task_id`. Use `wait_for_completion: false` + `aistudio_await_task` (exits immediately when done) for long `High` thinking tasks, `continue_session: true` to reuse the active AI Studio thread, or `aistudio_cancel_task` to abort.
 4. **Retrieve compact results**:
-   - Call `aistudio_get_result` with `mode: "compact"` (default) to avoid bloating Antigravity context, or `mode: "full"` / resource `aistudio://tasks/{taskId}/response` when full output is needed.
+   - Call `aistudio_get_result` with `mode: "compact"` (default, returns summary + changed files + patch validation status) to avoid bloating Antigravity context, or `mode: "full"` / resource `aistudio://tasks/{taskId}/response` when full output is needed.
 5. **Preview patch & obtain explicit user approval**:
    - Call `aistudio_preview_patch` to extract and validate the unified diff (path/symlink containment, hunk integrity, and `git status` cleanliness) without touching files.
    - Present the diff summary to the user and wait for explicit authorization.
@@ -176,9 +177,10 @@ See [docs/MCP_TOOLS.md](docs/MCP_TOOLS.md) for the full reference.
 | Planning & Context | `aistudio_prepare_task` | Scan repo deterministically, bundle context under budget, and return compact manifest + `task_id`. |
 | Planning & Context | `aistudio_inspect_context` | Inspect `context-manifest.json`, `context-summary.md`, and optional prompt preview. |
 | Execution | `aistudio_submit_task` | Queue and run a prepared task (`wait_for_completion?`, `priority?`, `continue_session?`, `timeout_ms?`, `force_resubmit?`). |
+| Execution | `aistudio_await_task` | Long-poll up to `timeout_ms` (default 45s), returning immediately on completion with the compact result. |
 | Execution | `aistudio_cancel_task` | Cancel a queued or active task (clicks Stop in AI Studio if generating). |
 | Execution | `aistudio_get_task_status` | Poll SQLite task lifecycle state. |
-| Execution | `aistudio_get_result` | Retrieve completed output in `compact` (default) or `full` mode. |
+| Execution | `aistudio_get_result` | Retrieve completed output in `compact` (default: summary, changed files, patch status) or `full` mode. |
 | Execution | `aistudio_list_tasks` | List recent tasks (`status?`, `limit?`). |
 | Patch & Verify | `aistudio_preview_patch` | Extract and validate unified diff (realpath, hunks, git dirty check; `include_diff?`). |
 | Patch & Verify | `aistudio_apply_patch` | Apply validated diff with `approved: true`, saving a rollback backup snapshot. |

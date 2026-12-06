@@ -72,6 +72,7 @@ describe('MCP stdio server smoke test', () => {
       expect(toolNames).toContain('aistudio_prepare_task');
       expect(toolNames).toContain('aistudio_inspect_context');
       expect(toolNames).toContain('aistudio_submit_task');
+      expect(toolNames).toContain('aistudio_await_task');
       expect(toolNames).toContain('aistudio_cancel_task');
       expect(toolNames).toContain('aistudio_preview_patch');
       expect(toolNames).toContain('aistudio_apply_patch');

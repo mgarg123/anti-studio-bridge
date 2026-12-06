@@ -170,10 +170,21 @@ export class SettingsStore {
 
   public listSystemProfiles(): SystemInstructionProfile[] {
     const stored = this.taskStore.getSetting<SystemInstructionProfile[]>(SYSTEM_PROFILES_KEY);
-    if (stored && stored.length > 0) {
-      return stored;
+    if (!stored || stored.length === 0) {
+      return [...this.seedProfiles.systemInstructionProfiles];
     }
-    return [...this.seedProfiles.systemInstructionProfiles];
+
+    const storedById = new Map(stored.map((p) => [p.id, p]));
+    const merged: SystemInstructionProfile[] = [];
+    for (const seed of this.seedProfiles.systemInstructionProfiles) {
+      const existing = storedById.get(seed.id);
+      merged.push(existing?.customized ? existing : seed);
+      storedById.delete(seed.id);
+    }
+    for (const extra of storedById.values()) {
+      merged.push(extra);
+    }
+    return merged;
   }
 
   public getSystemProfile(id: string): SystemInstructionProfile | null {
@@ -218,6 +229,7 @@ export class SettingsStore {
       ...(patch.name !== undefined ? { name: patch.name } : {}),
       ...(patch.description !== undefined ? { description: patch.description } : {}),
       ...(patch.instructions !== undefined ? { instructions: patch.instructions } : {}),
+      customized: true,
     });
 
     const next = [...profiles];

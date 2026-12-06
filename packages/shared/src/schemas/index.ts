@@ -59,6 +59,10 @@ export const PrepareTaskInputSchema = z.object({
     .boolean()
     .default(true)
     .describe('Use AST symbol slicing on large TypeScript/JS files (>220 lines) to reduce token usage.'),
+  strict_included_only: z
+    .boolean()
+    .default(false)
+    .describe('When included_files is provided, strictly include only those files without padding extra repo files.'),
   auto_route: z
     .boolean()
     .default(false)
@@ -80,6 +84,18 @@ export const SubmitTaskInputSchema = z.object({
 
 export const TaskIdInputSchema = z.object({
   task_id: z.string().min(1).max(128),
+});
+
+export const AwaitTaskInputSchema = z.object({
+  task_id: z.string().min(1).max(128),
+  timeout_ms: z
+    .number()
+    .int()
+    .min(1_000)
+    .max(120_000)
+    .default(45_000)
+    .describe('Maximum milliseconds to wait before returning current state (exits early on completion).'),
+  poll_interval_ms: z.number().int().min(200).max(5_000).default(1_000),
 });
 
 export const GetResultInputSchema = z.object({
@@ -113,6 +129,7 @@ export const SystemInstructionProfileSchema = z.object({
   description: z.string(),
   instructions: z.string(),
   builtIn: z.boolean(),
+  customized: z.boolean().optional(),
 });
 
 export const ConfigurationPresetSchema = z.object({
