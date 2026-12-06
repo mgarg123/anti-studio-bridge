@@ -37,41 +37,144 @@ const FORBIDDEN_JSON_TARGETS: readonly RegExp[] = [
   /(?:^|\/)id_(?:rsa|ed25519)$/i,
 ];
 
+function tryParseJsonPatch(raw: string): JsonPatchResponse | null {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    const validated = JsonPatchResponseSchema.safeParse(parsed);
+    return validated.success ? validated.data : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Extracts a structured JSON edit payload (`{ files: [...] }`) from raw JSON or fenced ```json blocks.
+ * Finds the matching closing `}` for the `{` at `startIdx`, respecting JSON string literals and escapes.
+ * Returns -1 if unbalanced.
  */
-export function extractJsonPatchFromResponse(responseText: string): JsonPatchResponse | null {
-  const trimmed = normalizeAiStudioToolbarGlue(responseText).trim();
-  if (!trimmed) {
+function findMatchingBraceEnd(text: string, startIdx: number): number {
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let i = startIdx; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (code === 92 /* \ */) {
+        escaped = true;
+      } else if (code === 34 /* " */) {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (code === 34 /* " */) {
+      inString = true;
+    } else if (code === 123 /* { */) {
+      depth++;
+    } else if (code === 125 /* } */) {
+      depth--;
+      if (depth === 0) {
+        return i;
+      }
+    }
+  }
+
+  return -1;
+}
+
+function tryExtractUnfencedJsonPatch(
+  text: string,
+  lineStartOnly: boolean,
+): JsonPatchResponse | null {
+  const firstFilesIdx = text.indexOf('"files"');
+  if (firstFilesIdx === -1) {
     return null;
   }
 
-  const candidates: string[] = [];
-  if (trimmed.startsWith('{')) {
-    candidates.push(trimmed);
-  }
-
-  const fenceRe = /```(?:json|jsonc)?\s*\r?\n([\s\S]*?)```/gi;
-  for (const match of trimmed.matchAll(fenceRe)) {
-    const body = match[1]?.trim();
-    if (body && body.startsWith('{') && body.includes('"files"')) {
-      candidates.push(body);
+  let searchFrom = 0;
+  while (searchFrom < text.length) {
+    const braceIdx = text.indexOf('{', searchFrom);
+    if (braceIdx === -1) {
+      break;
     }
-  }
 
-  for (const raw of candidates) {
-    try {
-      const parsed = JSON.parse(raw) as unknown;
-      const validated = JsonPatchResponseSchema.safeParse(parsed);
-      if (validated.success) {
-        return validated.data;
+    if (lineStartOnly) {
+      // Only consider `{` preceded by start-of-string or a newline + optional horizontal whitespace.
+      let lineStart = true;
+      for (let j = braceIdx - 1; j >= 0; j--) {
+        const ch = text.charCodeAt(j);
+        if (ch === 10 /* \n */ || ch === 13 /* \r */) {
+          break;
+        }
+        if (ch !== 32 /* space */ && ch !== 9 /* \t */) {
+          lineStart = false;
+          break;
+        }
       }
-    } catch {
-      // Try next candidate block
+      if (!lineStart) {
+        searchFrom = braceIdx + 1;
+        continue;
+      }
     }
+
+    const endIdx = findMatchingBraceEnd(text, braceIdx);
+    if (endIdx === -1) {
+      searchFrom = braceIdx + 1;
+      continue;
+    }
+
+    const filesIdx = text.indexOf('"files"', braceIdx);
+    if (filesIdx !== -1 && filesIdx < endIdx) {
+      const parsed = tryParseJsonPatch(text.slice(braceIdx, endIdx + 1));
+      if (parsed) {
+        return parsed;
+      }
+    }
+
+    // Advance past this balanced block if it didn't contain `"files"`; otherwise step by 1
+    // in case a valid payload is nested inside an outer brace block.
+    searchFrom = filesIdx !== -1 && filesIdx < endIdx ? braceIdx + 1 : endIdx + 1;
   }
 
   return null;
+}
+
+/**
+ * Extracts a structured JSON edit payload (`{ files: [...] }`) from raw JSON,
+ * fenced ```json blocks, or unfenced JSON objects embedded alongside prose.
+ */
+export function extractJsonPatchFromResponse(responseText: string): JsonPatchResponse | null {
+  const trimmed = normalizeAiStudioToolbarGlue(responseText).trim();
+  if (!trimmed || !trimmed.includes('"files"')) {
+    return null;
+  }
+
+  if (trimmed.startsWith('{')) {
+    const direct = tryParseJsonPatch(trimmed);
+    if (direct) {
+      return direct;
+    }
+  }
+
+  if (trimmed.includes('```')) {
+    const fenceRe = /```(?:json|jsonc)?\s*\r?\n([\s\S]*?)```/gi;
+    for (const match of trimmed.matchAll(fenceRe)) {
+      const body = match[1]?.trim();
+      if (body && body.startsWith('{') && body.includes('"files"')) {
+        const fenced = tryParseJsonPatch(body);
+        if (fenced) {
+          return fenced;
+        }
+      }
+    }
+  }
+
+  return (
+    tryExtractUnfencedJsonPatch(trimmed, true) ??
+    tryExtractUnfencedJsonPatch(trimmed, false)
+  );
 }
 
 /**

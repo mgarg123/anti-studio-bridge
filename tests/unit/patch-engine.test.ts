@@ -375,4 +375,46 @@ describe('patch-engine', () => {
     expect(gluedPreview.valid).toBe(true);
     expect(gluedPreview.files.map((f) => f.path)).toEqual(['src/math.ts']);
   });
+
+  it('extracts unfenced JSON edit payloads preceded by prose (including stray braces) and followed by trailing text', () => {
+    const { repoDir } = initTempGitRepo();
+    roots.push(path.dirname(repoDir));
+
+    const payload = {
+      summary: 'Overwrite math.ts with brace-containing code',
+      files: [
+        {
+          path: 'src/math.ts',
+          mode: 'overwrite',
+          content: 'export function add(a: number, b: number): number {\n  return a + b + 42;\n}\n',
+        },
+      ],
+    };
+
+    const prosePlusUnfenced = [
+      'UI/UX Analysis & Summary: fixed {unbalanced brace in prose and {other: "note"}',
+      JSON.stringify(payload, null, 2),
+      '',
+      '---',
+      '',
+      '## Model Thinking Trace',
+      'Some trailing thinking text with { extra } braces.',
+    ].join('\n');
+
+    const extracted = extractPatchFromResponse(prosePlusUnfenced, repoDir);
+    expect(extracted).not.toBeNull();
+    expect(extracted!.format).toBe('json_edits');
+    expect(extracted!.summary).toBe(payload.summary);
+
+    const preview = previewPatch(extracted!.patchText, repoDir);
+    expect(preview.valid).toBe(true);
+    expect(preview.canApplySafely).toBe(true);
+    expect(preview.files.map((f) => f.path)).toEqual(['src/math.ts']);
+
+    // Inline unfenced JSON on the same line after prose
+    const inlineUnfenced = `Here is the JSON payload: ${JSON.stringify(payload)} Done.`;
+    const extractedInline = extractPatchFromResponse(inlineUnfenced, repoDir);
+    expect(extractedInline).not.toBeNull();
+    expect(extractedInline!.format).toBe('json_edits');
+  });
 });
