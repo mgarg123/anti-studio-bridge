@@ -1,39 +1,101 @@
 # AIStudio Bridge
 
-**Local AI Engineering Delegation Platform** that bridges **Antigravity IDE** to **Google AI Studio** (`https://aistudio.google.com/`) through a local stdio MCP server and persistent Chrome Playwright automation—without depending on paid model APIs.
+![Node.js >=22](https://img.shields.io/badge/Node.js-%3E%3D22-339933) ![TypeScript](https://img.shields.io/badge/TypeScript-ESM-3178C6) ![MCP](https://img.shields.io/badge/MCP-stdio%20v2-6E56CF) ![Playwright](https://img.shields.io/badge/Playwright-Chrome-2EAD33)
 
-## Why AIStudio Bridge?
+**Local AI Engineering Delegation Platform** that bridges **Antigravity IDE** to **Google AI Studio** (`https://aistudio.google.com/`) through a local `stdio` MCP server and persistent Chrome Playwright automation—without depending on paid model APIs.
 
-- **Minimize Antigravity quota usage**: Deterministic repository scanning, dependency ranking, token estimation, task persistence, and patch validation run locally outside Antigravity's reasoning loop.
-- **Model-agnostic**: Dynamically discovers whatever models and thinking levels are visible in your Google AI Studio session (`Gemini 4 Neon`, `Gemini 4 Hydrogen`, `Gemini 4 Carbon`, `Gemini 4 Argon`, etc.).
-- **Safe code transfer**: Extracts unified diffs from AI Studio responses, validates paths/hunks/git cleanliness, requires explicit user approval before applying, and supports rollback backups.
-- **Globally reusable**: Installs once into `~/.gemini/config/` and delegates tasks for any local repository.
+## Table of Contents
+
+- [Overview & Why AIStudio Bridge?](#overview--why-aistudio-bridge)
+- [How It Works & Architecture](#how-it-works--architecture)
+- [Prerequisites](#prerequisites)
+- [Installation & Quick Start](#installation--quick-start)
+- [Configuration & Environment Variables](#configuration--environment-variables)
+- [Delegation Workflow](#delegation-workflow)
+- [MCP Tools, Resources & Prompts Reference](#mcp-tools-resources--prompts-reference)
+- [CLI Reference](#cli-reference)
+- [Security & Safety Model](#security--safety-model)
+- [Development & Testing](#development--testing)
+- [Troubleshooting](#troubleshooting)
+- [Documentation](#documentation)
+
+## Overview & Why AIStudio Bridge?
+
+AIStudio Bridge lets you offload heavy multi-file reasoning, architecture analysis, debugging, code review, and code generation from Antigravity IDE to models running in your authenticated Google AI Studio browser session.
+
+- **Minimize Antigravity quota usage**: Deterministic repository scanning, `oxc-parser` AST dependency ranking and symbol slicing, token estimation, task persistence, and patch validation all run locally outside Antigravity's reasoning loop.
+- **Zero paid LLM API dependency**: Never calls Gemini, OpenAI, or other external inference APIs. All inference runs in your real Google Chrome session at `https://aistudio.google.com/`.
+- **Dynamic model & Run Settings discovery**: Discovers whatever models, thinking levels, tools, and advanced settings are currently exposed in your Google AI Studio UI (`list-models` / `discover-settings`) instead of hardcoding model IDs.
+- **Safe unified-diff Patch Engine**: Extracts unified diffs from model output, validates path containment, symlink safety, hunk integrity, and `git status` cleanliness, requires explicit user approval (`approved: true`) before modifying files, and creates backup snapshots for rollback.
+- **Globally reusable across repositories**: Installs once into `~/.gemini/config/` (MCP server config + delegation skill) and handles tasks for any local repository.
+
+## How It Works & Architecture
+
+```text
+Antigravity IDE
+   │  (stdio JSON-RPC; diagnostics strictly on stderr)
+   ▼
+@aistudio-bridge/mcp-server (aistudio_* tools, resources, prompts)
+   ├── Context Engine (@aistudio-bridge/context-engine)
+   │     └── .gitignore + secret filter, AST graph & slicing, token budget bundler
+   ├── Task Engine (@aistudio-bridge/task-engine)
+   │     └── SQLite (better-sqlite3 WAL), task lifecycle, routing/planning, artifacts
+   ├── Patch Engine (@aistudio-bridge/patch-engine)
+   │     └── Unified diff validation, preview, backup/rollback, safe test runner
+   └── Browser Automation (@aistudio-bridge/browser)
+         └── Playwright launchPersistentContext (dedicated data/browser-profile/)
+               └── Real Google Chrome ──► Google AI Studio UI
+```
+
+### Workspace Packages & Apps
+
+| Package / App | Responsibility |
+| --- | --- |
+| `apps/cli` | CLI (`npm run cli -- <command>`) for auth, discovery, diagnostics, routing, planning, patching, analytics, pruning, E2E testing, and global install/uninstall. |
+| `packages/shared` (`@aistudio-bridge/shared`) | Domain types, Zod v4 schemas, `AiStudioBridgeError`, `resolveSafeSubpath` path safety, config path resolution, and stderr-only redacting Pino logger. |
+| `packages/context-engine` | Nested `.gitignore` & secret-aware repo scanner, `oxc-parser` AST import/caller graph, symbol slicing (>220 lines), deterministic ranker, token estimation, and line-numbered context bundler. |
+| `packages/patch-engine` | Unified diff extractor/parser, symlink-safe path-traversal & git dirty-file validator, previewer, backup/rollback applier, and safe `execFile` post-patch test verifier. |
+| `packages/task-engine` | SQLite (`better-sqlite3` WAL mode) task lifecycle store, artifact writer, settings/profiles/presets store, deterministic router & planner, analytics, and task pruning. |
+| `packages/browser` (`@aistudio-bridge/browser`) | Persistent Chrome session manager, AI Studio navigator, auth/challenge state detector, dynamic model & Run Settings automation, prompt submitter, streaming response extractor, and DOM diagnostics. |
+| `packages/mcp-server` (`@aistudio-bridge/mcp-server`) | Official `@modelcontextprotocol/server` v2 stdio MCP server (`aistudio-bridge-mcp`) exposing `aistudio_*` tools, `aistudio://*` resources, and delegation prompts. |
+
+### Local Data Layout (`data/`)
+
+- `data/aistudio-bridge.db`: SQLite database storing tasks, lifecycle transitions (`CREATED` -> `PREPARING_CONTEXT` -> `READY` -> `SUBMITTING` -> `GENERATING` -> `COMPLETED` \| `FAILED` \| `CANCELLED`), settings, discovered models, and telemetry.
+- `data/tasks/<task-id>/`: Task artifacts (`task.json`, `context-manifest.json`, `context-summary.md`, `aistudio-response.md`, `metadata.json`).
+- `data/patches/`: Extracted unified diffs and pre-apply backup snapshots used for rollback.
+- `data/browser-profile/`: Isolated persistent Chrome user-data directory (gitignored).
 
 ## Prerequisites
 
-- Node.js `>= 22` (tested on `v24.12.0`)
-- Google Chrome installed (macOS default: `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`, configurable via `AISTUDIO_CHROME_PATH`)
-- A Google account with access to https://aistudio.google.com/
+- **Node.js `>= 22.0.0`** (tested on `v24.12.0`).
+- **Google Chrome** installed locally (macOS default: `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`, configurable via `AISTUDIO_CHROME_PATH` or `config/defaults.json`).
+- **A Google account** with access to [Google AI Studio](https://aistudio.google.com/).
+- **C++ build tools** (only needed during `npm install` if `better-sqlite3` prebuilt binaries are unavailable for your OS/architecture).
 
-## Quick Start
+## Installation & Quick Start
 
 ```bash
-# 1. Install dependencies and build all workspaces
+# 1. Clone the repository
+git clone https://github.com/mgarg123/aistudio-bridge.git
+cd aistudio-bridge
+
+# 2. Install dependencies and build all workspaces
 npm install
 npm run build
 
-# 2. Authenticate once in the dedicated persistent Chrome profile
+# 3. Authenticate once in the dedicated persistent Chrome profile
 npm run cli -- auth
 
-# 3. Verify environment and live AI Studio discovery
+# 4. Verify environment, SQLite, Chrome, and live AI Studio discovery
 npm run cli -- doctor
 npm run cli -- list-models
 npm run cli -- discover-settings
 
-# 4. Run a live end-to-end prompt round trip
+# 5. Run a live end-to-end prompt round trip
 npm run cli -- e2e
 
-# 5. Register globally in Antigravity (~/.gemini/config/mcp_config.json + skill)
+# 6. Register globally in Antigravity (~/.gemini/config/mcp_config.json + skill)
 npm run install:global
 ```
 
@@ -45,22 +107,177 @@ To uninstall only AIStudio Bridge's global MCP entry and skill without touching 
 npm run uninstall:global
 ```
 
-## Workspace Architecture
+## Configuration & Environment Variables
 
-- `packages/shared`: Types, Zod v4 schemas, `AiStudioBridgeError`, path safety, stderr redacting Pino logger.
-- `packages/context-engine`: `.gitignore`/secret-aware repo scanner, import/caller dependency graph, deterministic ranker, line-numbered context bundler.
-- `packages/patch-engine`: Unified diff extractor/parser, path-traversal & git dirty-file validator, previewer, backup/rollback applier.
-- `packages/task-engine`: SQLite (`better-sqlite3`) task lifecycle store, artifact writer, persistent profiles & presets store.
-- `packages/browser`: Persistent Chrome session, AI Studio navigator, dynamic model & Run Settings automation, prompt submitter, response extractor.
-- `packages/mcp-server`: Official `@modelcontextprotocol/server` v2 stdio MCP server (`aistudio_*` tools).
-- `apps/cli`: CLI for `auth`, `status`, `list-models`, `discover-settings`, `verify-selectors`, `route`, `plan`, `prepare`, `preview-patch`, `apply-patch`, `rollback-patch`, `verify-patch`, `analytics`, `prune`, `install`, `uninstall`, `doctor`, and `e2e`.
+### Environment Variables (`.env.example`)
 
-## Testing
+Copy `.env.example` to `.env` if you want to override runtime paths, browser executable location, or logging behavior:
+
+| Variable | Default (`.env.example`) | Description |
+| --- | --- | --- |
+| `AISTUDIO_CHROME_PATH` | `"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"` | Path to the local Google Chrome executable (macOS default shown). |
+| `AISTUDIO_DATA_DIR` | `"./data"` | Override the local data directory for SQLite, tasks, patches, and `browser-profile/` (defaults to `<repo>/data`). |
+| `AISTUDIO_HEADLESS` | `"false"` | Run Chrome headless; `"false"` is recommended for initial auth and reliable AI Studio UI automation. |
+| `AISTUDIO_LOG_LEVEL` | `"info"` | Pino logging level: `trace \| debug \| info \| warn \| error`. |
+| `AISTUDIO_LOG_PRETTY` | `"0"` | Set to `"1"` for human-readable logs on `stderr` (MCP never logs to `stdout`). |
+
+### Configuration Files (`config/`)
+
+- **`config/defaults.json`**: Default AI Studio URL (`https://aistudio.google.com/prompts/new_chat`), Chrome executable path, headless flag, timeouts (`navigationTimeoutMs`: `45000`, `actionTimeoutMs`: `15000`, `generationTimeoutMs`: `300000`), `defaultContextBudgetTokens` (`64000`), and initial model/preset/profile/thinking defaults (`selectedPreset`: `"Balanced"`, `selectedSystemProfileId`: `"senior-software-engineer"`, `thinkingLevel`: `"Medium"`).
+- **`config/profiles.json`**:
+  - **Built-in System Instruction Profiles**: `senior-software-engineer`, `code-reviewer`, `implementation-engineer`, `architecture-expert`, `debugging-expert`, and `minimal-response` (plus user-created profiles via `aistudio_manage_profiles`).
+  - **Built-in Configuration Presets**: `Best Quality` (`High` thinking), `Balanced` (`Medium` thinking), `Fast` (`Low` thinking), and `Custom` (plus user-saved presets via `aistudio_manage_presets`).
+- **`config/exclusions.json`**: Default excluded directories (`node_modules`, `.git`, `dist`, `build`, `out`, `coverage`, `.next`, `.nuxt`, `.turbo`, `.cache`, `data/browser-profile`), excluded file globs (`.env`, `.env.*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.crt`, `*.cer`, `id_rsa`, `id_ed25519`, `*credentials*.json`, `*secrets*.json`, lockfiles), and excluded binary/asset extensions (`.png`, `.jpg`, `.pdf`, `.sqlite`, `.db`, etc.).
+
+## Delegation Workflow
+
+AIStudio Bridge ships with an Antigravity delegation skill at [`.agents/skills/aistudio-bridge/SKILL.md`](.agents/skills/aistudio-bridge/SKILL.md) (copied to `~/.gemini/config/skills/aistudio-bridge/SKILL.md` during `npm run install:global`). The standard quota-saving lifecycle is:
+
+1. **Check status & configure settings**:
+   - Call `aistudio_status` (leave `launch_browser` false unless verifying live browser auth).
+   - Optionally call `aistudio_list_models`, `aistudio_discover_settings`, or `aistudio_set_settings` to choose a model, thinking level, profile, or preset.
+2. **Plan or prepare context deterministically**:
+   - For oversized multi-package repositories, call `aistudio_plan_task` to split work into budget-bounded sequential sub-tasks.
+   - Call `aistudio_prepare_task` with `repository_root`, `task_type`, `task_description`, optional `auto_route: true` (automatic preset/profile/budget selection), and optional `previous_task_id` (skips unchanged files in follow-ups).
+   - Optionally inspect the selected manifest and summary before submission with `aistudio_inspect_context`.
+3. **Submit & poll**:
+   - Call `aistudio_submit_task` with `task_id`. Use `wait_for_completion: false` + `aistudio_get_task_status` polling for long `High` / `Extra High` thinking tasks, `continue_session: true` to reuse the active AI Studio thread, or `aistudio_cancel_task` to abort.
+4. **Retrieve compact results**:
+   - Call `aistudio_get_result` with `mode: "compact"` (default) to avoid bloating Antigravity context, or `mode: "full"` / resource `aistudio://tasks/{taskId}/response` when full output is needed.
+5. **Preview patch & obtain explicit user approval**:
+   - Call `aistudio_preview_patch` to extract and validate the unified diff (path/symlink containment, hunk integrity, and `git status` cleanliness) without touching files.
+   - Present the diff summary to the user and wait for explicit authorization.
+6. **Apply, verify, or rollback**:
+   - Only after explicit approval, call `aistudio_apply_patch` with `approved: true` (automatically saves a rollback backup in `data/patches/`).
+   - Call `aistudio_verify_patch` to run repository tests cleanly and return a compact summary. If needed, restore original files with `aistudio_rollback_patch`.
+
+## MCP Tools, Resources & Prompts Reference
+
+See [docs/MCP_TOOLS.md](docs/MCP_TOOLS.md) for the full reference.
+
+### Tools (`aistudio_*`)
+
+| Category | Tool | Purpose |
+| --- | --- | --- |
+| Discovery & Health | `aistudio_status` | Server health, browser auth state, queue snapshot, active settings, optional `verify_selectors`. |
+| Discovery & Health | `aistudio_list_models` | Discover models from the visible AI Studio UI (`use_cache?`, `include_descriptions?`). |
+| Discovery & Health | `aistudio_discover_settings` | Inspect visible Run Settings (thinking levels, tools, advanced controls) for a model. |
+| Configuration | `aistudio_get_settings` | Retrieve active `RunSettings`, profile IDs, preset summaries, and last discovery timestamp. |
+| Configuration | `aistudio_set_settings` | Update model, thinking level, profile, custom instructions, preset, tools, or advanced settings. |
+| Configuration | `aistudio_manage_profiles` | `list`, `create`, `update`, or `delete` persistent system instruction profiles. |
+| Configuration | `aistudio_manage_presets` | `list`, `save`, `apply`, or `delete` configuration presets. |
+| Planning & Context | `aistudio_route_task` | Deterministic routing recommending preset, profile, thinking level, and context budget. |
+| Planning & Context | `aistudio_plan_task` | Split oversized multi-module tasks into budget-bounded sequential sub-tasks. |
+| Planning & Context | `aistudio_prepare_task` | Scan repo deterministically, bundle context under budget, and return compact manifest + `task_id`. |
+| Planning & Context | `aistudio_inspect_context` | Inspect `context-manifest.json`, `context-summary.md`, and optional prompt preview. |
+| Execution | `aistudio_submit_task` | Queue and run a prepared task (`wait_for_completion?`, `priority?`, `continue_session?`, `timeout_ms?`, `force_resubmit?`). |
+| Execution | `aistudio_cancel_task` | Cancel a queued or active task (clicks Stop in AI Studio if generating). |
+| Execution | `aistudio_get_task_status` | Poll SQLite task lifecycle state. |
+| Execution | `aistudio_get_result` | Retrieve completed output in `compact` (default) or `full` mode. |
+| Execution | `aistudio_list_tasks` | List recent tasks (`status?`, `limit?`). |
+| Patch & Verify | `aistudio_preview_patch` | Extract and validate unified diff (realpath, hunks, git dirty check; `include_diff?`). |
+| Patch & Verify | `aistudio_apply_patch` | Apply validated diff with `approved: true`, saving a rollback backup snapshot. |
+| Patch & Verify | `aistudio_rollback_patch` | Restore original files and delete newly created files from backup. |
+| Patch & Verify | `aistudio_verify_patch` | Safely run project tests (`npm test`, `cargo test`, `go test`, `pytest`, or `npm_script`) via `execFile`. |
+| Telemetry & Retention | `aistudio_analytics` | Query SQLite telemetry, model stats, error codes, and estimated quota savings (`window_days?`). |
+| Telemetry & Retention | `aistudio_prune_tasks` | Delete a specific task (`delete_task_id`) or prune old tasks/artifacts (`older_than_days`, `keep_recent`, `dry_run`). |
+
+### Resources (`aistudio://*`)
+
+| URI | MIME Type | Description |
+| --- | --- | --- |
+| `aistudio://analytics/summary` | `application/json` | Usage analytics and estimated Antigravity quota savings summary. |
+| `aistudio://tasks/{taskId}/response` | `text/markdown` | Full extracted AI Studio markdown response for a task. |
+| `aistudio://tasks/{taskId}/patch` | `text/x-diff` | Extracted unified diff artifact for a task. |
+| `aistudio://tasks/{taskId}/manifest` | `application/json` | Deterministic context manifest (`context-manifest.json`) for a task. |
+
+### MCP Prompts
+
+| Prompt | Arguments | Purpose |
+| --- | --- | --- |
+| `delegate-review` | `repository_root`, `focus` | Structured delegation workflow for multi-file code/architecture review. |
+| `delegate-implementation` | `repository_root`, `feature` | Structured delegation workflow for feature implementation with patch preview/approval. |
+| `delegate-debugging` | `repository_root`, `symptom` | Structured delegation workflow for root-cause debugging and fix verification. |
+
+## CLI Reference
+
+Run commands via `npm run cli -- <command>` (or `node apps/cli/dist/index.js <command>` after `npm run build`). Run with no arguments or `help` to print the usage summary.
+
+| Command | Description |
+| --- | --- |
+| `status [--browser]` | Check local config, SQLite, and optionally launch/inspect browser auth state. |
+| `auth` | Launch persistent Chrome profile (`data/browser-profile/`) for manual Google AI Studio sign-in. |
+| `list-models` | Discover available models from the visible AI Studio interface and cache them. |
+| `discover-settings [--model M]` | Discover supported thinking levels, tools, and advanced settings for a model. |
+| `profiles [list \| delete <id>]` | List or delete persistent system instruction profiles. |
+| `presets [list \| apply <name>]` | List or apply saved configuration presets. |
+| `inspect-dom` | Dump visible AI Studio UI controls (buttons, comboboxes, textboxes) for diagnostics. |
+| `verify-selectors` | Non-destructively probe live AI Studio UI selector landmarks (exits non-zero on failure). |
+| `prepare [--repo R] [--type T] [--budget N] [--prompt P]` | Prepare a deterministic context bundle and inspect selected files. |
+| `route [--type T] [--prompt P]` | Deterministically route a task to an optimal preset, profile, and budget. |
+| `plan [--repo R] [--type T] [--budget N] [--prompt P]` | Plan oversized tasks into budget-bounded sequential sub-tasks. |
+| `preview-patch <task_id> [--repo <path>]` | Extract and validate a task's unified diff without modifying files. |
+| `apply-patch <task_id> --approve [--repo <path>] [--allow-dirty]` | Apply a validated patch with backup creation (requires `--approve`). |
+| `rollback-patch <task_id> [--repo <path>]` | Rollback an applied patch using its saved backup. |
+| `verify-patch [--repo R] [--script S]` | Run repository tests safely and output a compact verification summary. |
+| `analytics [--days N]` | Show usage telemetry, error rates, artifact disk summary, and estimated quota savings. |
+| `prune [--older-than D] [--keep-recent N] [--apply] \| [--delete <task_id>]` | Preview (`dry-run` default) or delete old task artifacts and SQLite rows (defaults: 14 days, keep 20). |
+| `install [--skip-build]` | Build and register AIStudio Bridge globally in `~/.gemini/config/`. |
+| `uninstall` | Remove AIStudio Bridge from `~/.gemini/config/` without touching other servers. |
+| `doctor` | Run environment, Chrome, SQLite, and Antigravity integration checks (also `npm run doctor`). |
+| `e2e [--model M] [--thinking L] [--preset P] [--profile ID] [--max-tokens N] [--media-resolution R] [--search] [--prompt P]` | Run a full end-to-end prompt round trip against Google AI Studio. |
+
+## Security & Safety Model
+
+See [docs/SECURITY.md](docs/SECURITY.md) for full details.
+
+- **Isolated browser session & zero credential storage**: Uses a dedicated Chrome user-data directory (`data/browser-profile/`), never reads your personal Chrome profile, and never stores Google passwords, OAuth tokens, or API keys.
+- **Manual login & CAPTCHA policy**: Never attempts to bypass Google sign-in, 2FA, or CAPTCHA/security challenges. Automation halts and instructs the user to authenticate manually in the visible Chrome window.
+- **Stdio-only MCP transport**: Binds strictly to `stdin`/`stdout` with no listening HTTP or TCP ports.
+- **Secret & `.gitignore` filtering**: Respects nested `.gitignore` and `config/exclusions.json` (`.env*`, `*.pem`, `*.key`, SSH keys, credential/secret JSON files), scans file contents for private-key PEM headers, and rejects symlinks escaping `repository_root`.
+- **Path traversal & patch safety**: `resolveSafeSubpath` and `validateParsedPatch` block path traversal and forbid patching `.git/`, `.env*`, or key/certificate files. Dirty working-tree overwrites are blocked by default, explicit `approved: true` is required to apply patches, and backups enable atomic rollback.
+- **Stderr-only redacted logs**: Pino writes structured logs strictly to `stderr` (fd 2) and redacts sensitive keys (`password`, `token`, `cookie`, `cookies`, `authorization`, `apiKey`, `secret`) and bearer/API-key patterns.
+
+## Development & Testing
 
 ```bash
-# Typecheck + automated unit, mock-browser, and MCP stdio tests
+# Typecheck all TypeScript project references
 npm run typecheck
+
+# Build all packages and apps
+npm run build
+
+# Run automated unit, mock-browser, and MCP stdio integration tests (Vitest)
 npm test
+
+# Watch mode during development
+npm run test:watch
+
+# Clean build artifacts across workspaces
+npm run clean
+
+# Start the stdio MCP server directly
+npm run mcp
 ```
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/MCP_TOOLS.md](docs/MCP_TOOLS.md), [docs/BROWSER_AUTOMATION.md](docs/BROWSER_AUTOMATION.md), and [docs/SECURITY.md](docs/SECURITY.md) for detailed documentation.
+Automated tests (`npm test`) run offline using unit tests, mock-browser DOM fixtures, and MCP stdio handshake/integration tests. To run the manual live integration test against Google AI Studio (requires prior `npm run cli -- auth` login):
+
+```bash
+npx tsx tests/integration/live-aistudio.manual.ts
+```
+
+## Troubleshooting
+
+- **`AUTH_REQUIRED` (`login_required`)**: Your dedicated Chrome profile is not signed in to Google AI Studio. Run `npm run cli -- auth` and complete sign-in manually in the open Chrome window.
+- **`CHALLENGE_REQUIRED` (`challenge_required`)**: Google presented a 2FA prompt or CAPTCHA/anti-bot check. Complete verification manually in the visible AIStudio Bridge Chrome window; automation intentionally pauses rather than bypassing security gates.
+- **`BROWSER_NOT_AVAILABLE` or Chrome profile lock**: Another AIStudio Bridge CLI or MCP server process (or leftover Chrome instance) may be using `data/browser-profile/`. Close other sessions using the profile and check `npm run doctor` or `npm run cli -- status --browser`.
+- **Chrome executable not found**: Set `AISTUDIO_CHROME_PATH` in `.env` (or `chromeExecutablePath` in `config/defaults.json`) to your Google Chrome binary (macOS default: `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`).
+- **`SELECTOR_DRIFT` / `SETTING_UNAVAILABLE`**: Google AI Studio's UI may have changed, or the active model does not expose a requested Run Setting (for example, `temperature`). Run `npm run cli -- verify-selectors`, `npm run cli -- inspect-dom`, or `npm run cli -- discover-settings` to inspect live UI landmarks and supported controls.
+
+## Documentation
+
+- [Architecture](docs/ARCHITECTURE.md) — Monorepo topology, runtime data flow, storage layout, and security boundaries.
+- [MCP Tools Reference](docs/MCP_TOOLS.md) — Full specification of all `aistudio_*` tools, `aistudio://*` resources, and MCP prompts.
+- [Browser Automation Guide](docs/BROWSER_AUTOMATION.md) — Persistent Chrome profile, auth states, selector strategy, and live test instructions.
+- [Security Architecture](docs/SECURITY.md) — Threat model, secret filtering, path traversal protection, patch safety, and log redaction.
+- [Technical Decisions](docs/TECHNICAL_DECISIONS.md) — Design rationale for MCP SDK v2, `better-sqlite3`, stderr logging, real Chrome, async polling, and resilient selectors.
