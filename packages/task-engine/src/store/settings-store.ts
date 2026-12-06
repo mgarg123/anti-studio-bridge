@@ -64,9 +64,9 @@ export class SettingsStore {
         generationTimeoutMs: 300_000,
         defaultContextBudgetTokens: 64_000,
         selectedModel: 'Gemini 4 Neon',
-        selectedPreset: 'Balanced',
+        selectedPreset: 'Best Quality',
         selectedSystemProfileId: 'senior-software-engineer',
-        thinkingLevel: 'Medium',
+        thinkingLevel: 'High',
       };
     }
     const raw = JSON.parse(fs.readFileSync(filePath, 'utf8')) as unknown;

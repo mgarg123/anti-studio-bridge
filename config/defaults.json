@@ -8,7 +8,7 @@
   "generationTimeoutMs": 300000,
   "defaultContextBudgetTokens": 64000,
   "selectedModel": "Gemini 4 Neon",
-  "selectedPreset": "Balanced",
+  "selectedPreset": "Best Quality",
   "selectedSystemProfileId": "senior-software-engineer",
-  "thinkingLevel": "Medium"
+  "thinkingLevel": "High"
 }
