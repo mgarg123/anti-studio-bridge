@@ -1,4 +1,4 @@
-import { AiStudioBridgeError } from '@aistudio-bridge/shared';
+import { AiStudioBridgeError, normalizeAiStudioToolbarGlue } from '@aistudio-bridge/shared';
 
 export interface DiffHunkLine {
   type: 'context' | 'add' | 'delete';
@@ -93,18 +93,16 @@ function extractFencedDiffBlocks(responseText: string): string[] {
   return blocks;
 }
 
-/**
- * Extracts unified diff content from a Markdown response or raw diff string.
- */
 export function extractUnifiedDiffFromResponse(responseText: string): string | null {
-  const blocks = extractFencedDiffBlocks(responseText);
+  const cleanedText = normalizeAiStudioToolbarGlue(responseText);
+  const blocks = extractFencedDiffBlocks(cleanedText);
 
   if (blocks.length > 0) {
     return `${blocks.join('\n\n')}\n`;
   }
 
   // Fallback: detect raw unified diff starting with diff --git or --- a/ and stop before trailing prose
-  const lines = responseText.split(/\r?\n/);
+  const lines = cleanedText.split(/\r?\n/);
   const startIdx = lines.findIndex(
     (line, idx) =>
       line.startsWith('diff --git ') ||

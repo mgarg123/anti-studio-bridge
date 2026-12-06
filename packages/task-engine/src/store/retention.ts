@@ -32,7 +32,7 @@ export function deleteTaskAndArtifacts(
   }
 
   const task = taskStore.getTaskOrThrow(taskId);
-  if (task.status === 'SUBMITTING' || task.status === 'GENERATING') {
+  if (task.status === 'SUBMITTING' || task.status === 'THINKING' || task.status === 'GENERATING') {
     throw new AiStudioBridgeError(
       'INVALID_STATE_TRANSITION',
       `Cannot delete active task ${taskId} (${task.status}). Cancel it first.`,
@@ -83,7 +83,7 @@ export function pruneOldTasks(
   const keepRecent = options.keepRecent ?? 20;
   const candidates = taskStore
     .listTasksOlderThan(cutoffIso, keepRecent)
-    .filter((t) => t.status !== 'SUBMITTING' && t.status !== 'GENERATING');
+    .filter((t) => t.status !== 'SUBMITTING' && t.status !== 'THINKING' && t.status !== 'GENERATING');
 
   if (options.dryRun) {
     return {

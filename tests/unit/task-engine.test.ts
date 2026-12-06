@@ -327,7 +327,10 @@ describe('task-engine', () => {
       const firstLine = fs.readFileSync(path.join(repoRoot, 'README.md'), 'utf8').split('\n')[0]!;
       const manager = new TaskManager(taskStore, new TaskArtifactStore(paths), settings);
       manager.beginSubmission(prepared.task.id, true);
-      manager.markGenerating(prepared.task.id, 'Gemini 4 Neon');
+      const thinkingTask = manager.markThinking(prepared.task.id, 'Gemini 4 Neon');
+      expect(thinkingTask.status).toBe('THINKING');
+      const generatingTask = manager.markGenerating(prepared.task.id, 'Gemini 4 Neon');
+      expect(generatingTask.status).toBe('GENERATING');
       const completed = manager.completeTask(prepared.task.id, {
         taskId: prepared.task.id,
         modelUsed: 'Gemini 4 Neon',

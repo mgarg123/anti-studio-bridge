@@ -162,7 +162,7 @@ export class TaskManager {
   public beginSubmission(taskId: string, forceResubmit = false): TaskRecord {
     const task = this.taskStore.getTaskOrThrow(taskId);
 
-    if (task.status === 'SUBMITTING' || task.status === 'GENERATING') {
+    if (task.status === 'SUBMITTING' || task.status === 'THINKING' || task.status === 'GENERATING') {
       throw new AiStudioBridgeError(
         'DUPLICATE_SUBMISSION',
         `Task ${taskId} is already in progress (${task.status})`,
@@ -201,9 +201,26 @@ export class TaskManager {
     return submitting;
   }
 
+  public markThinking(taskId: string, selectedModel: string | null): TaskRecord {
+    const current = this.taskStore.getTaskOrThrow(taskId);
+    if (current.status === 'THINKING') {
+      return current;
+    }
+    const updated = this.taskStore.transitionTask(taskId, 'THINKING', {
+      message: 'AI Studio model thinking phase started',
+      selectedModel,
+    });
+    this.artifactStore.syncTaskSnapshot(updated);
+    return updated;
+  }
+
   public markGenerating(taskId: string, selectedModel: string | null): TaskRecord {
+    const current = this.taskStore.getTaskOrThrow(taskId);
+    if (current.status === 'GENERATING') {
+      return current;
+    }
     const updated = this.taskStore.transitionTask(taskId, 'GENERATING', {
-      message: 'AI Studio generation started',
+      message: 'AI Studio response generation started',
       selectedModel,
     });
     this.artifactStore.syncTaskSnapshot(updated);

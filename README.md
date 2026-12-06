@@ -61,7 +61,7 @@ Antigravity IDE
 
 ### Local Data Layout (`data/`)
 
-- `data/aistudio-bridge.db`: SQLite database storing tasks, lifecycle transitions (`CREATED` -> `PREPARING_CONTEXT` -> `READY` -> `SUBMITTING` -> `GENERATING` -> `COMPLETED` \| `FAILED` \| `CANCELLED`), settings, discovered models, and telemetry.
+- `data/aistudio-bridge.db`: SQLite database storing tasks, lifecycle transitions (`CREATED` -> `PREPARING_CONTEXT` -> `READY` -> `SUBMITTING` -> `THINKING` -> `GENERATING` -> `COMPLETED` \| `FAILED` \| `CANCELLED`), settings, discovered models, and telemetry.
 - `data/tasks/<task-id>/`: Task artifacts (`task.json`, `context-manifest.json`, `context-summary.md`, `aistudio-response.md`, `metadata.json`).
 - `data/patches/`: Extracted unified diffs and pre-apply backup snapshots used for rollback.
 - `data/browser-profile/`: Isolated persistent Chrome user-data directory (gitignored).

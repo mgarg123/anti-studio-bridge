@@ -1,6 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { AiStudioBridgeError, assertRealpathWithinBase } from '@aistudio-bridge/shared';
+import {
+  AiStudioBridgeError,
+  assertRealpathWithinBase,
+  normalizeAiStudioToolbarGlue,
+} from '@aistudio-bridge/shared';
 import { z } from 'zod';
 import { splitLinesPreservingStructure } from '../validator/patch-validator.js';
 
@@ -37,7 +41,7 @@ const FORBIDDEN_JSON_TARGETS: readonly RegExp[] = [
  * Extracts a structured JSON edit payload (`{ files: [...] }`) from raw JSON or fenced ```json blocks.
  */
 export function extractJsonPatchFromResponse(responseText: string): JsonPatchResponse | null {
-  const trimmed = responseText.trim();
+  const trimmed = normalizeAiStudioToolbarGlue(responseText).trim();
   if (!trimmed) {
     return null;
   }

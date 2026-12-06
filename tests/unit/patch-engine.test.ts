@@ -357,5 +357,22 @@ describe('patch-engine', () => {
     const rawPreview = previewPatch(extractedRaw!, repoDir);
     expect(rawPreview.valid).toBe(true);
     expect(rawPreview.files.map((f) => f.path)).toEqual(['src/math.ts', 'src/second.ts']);
+
+    // Glued AI Studio toolbar chrome (e.g. `code Diffdownloadcontent_copyexpand_less--- a/...`)
+    const gluedDiff = [
+      'Here is the patch:',
+      'code Diffdownloadcontent_copyexpand_less--- a/src/math.ts',
+      '+++ b/src/math.ts',
+      '@@ -1,3 +1,3 @@',
+      ' export function add(a: number, b: number): number {',
+      '-  return a + b;',
+      '+  return a + b + 2;',
+      ' }',
+    ].join('\n');
+    const extractedGlued = extractUnifiedDiffFromResponse(gluedDiff);
+    expect(extractedGlued).toBeTruthy();
+    const gluedPreview = previewPatch(extractedGlued!, repoDir);
+    expect(gluedPreview.valid).toBe(true);
+    expect(gluedPreview.files.map((f) => f.path)).toEqual(['src/math.ts']);
   });
 });

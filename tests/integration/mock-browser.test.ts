@@ -205,14 +205,41 @@ describe('browser automation against mock AI Studio fixture', () => {
       await page.setContent(`
         <ms-chat-turn data-turn-role="model">
           <ms-thought-chunk>auto_awesome\nThought\nInternal reasoning trace</ms-thought-chunk>
-          <div class="answer">Visible final answer</div>
+          <div class="answer">Here is the patch:\ncode Diffdownloadcontent_copyexpand_less--- a/src/file.cpp\n+++ b/src/file.cpp</div>
         </ms-chat-turn>
       `);
       const extractor = new ResponseExtractor();
       const extracted = await extractor.tryExtractLatestTurn(page, 0);
       expect(extracted).not.toBeNull();
       expect(extracted!.thinkingText).toContain('Internal reasoning trace');
-      expect(extracted!.responseText).toBe('Visible final answer');
+      expect(extracted!.responseText).toBe('Here is the patch:\n--- a/src/file.cpp\n+++ b/src/file.cpp');
+
+      // Also verify THINKING -> GENERATING live phase transition callback
+      const phases: string[] = [];
+      await page.setContent(`
+        <button id="stop-btn" aria-label="Stop">Stop</button>
+        <ms-chat-turn data-turn-role="model">
+          <ms-thought-chunk>Reasoning...</ms-thought-chunk>
+          <div id="ans"></div>
+        </ms-chat-turn>
+        <script>
+          setTimeout(() => {
+            document.getElementById('ans').textContent = 'Final generated code';
+          }, 800);
+          setTimeout(() => {
+            document.getElementById('stop-btn').remove();
+          }, 1100);
+        </script>
+      `);
+      const finalExtracted = await extractor.waitForCompletionAndExtract(
+        page,
+        0,
+        10_000,
+        undefined,
+        (phase) => phases.push(phase),
+      );
+      expect(phases).toEqual(['THINKING', 'GENERATING']);
+      expect(finalExtracted.responseText).toBe('Final generated code');
     } finally {
       await browser.close();
     }

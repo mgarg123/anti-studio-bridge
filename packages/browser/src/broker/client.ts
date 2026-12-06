@@ -127,6 +127,7 @@ export class BrokerBrowserClient implements AiStudioBrowserClient {
   public async executePrompt(
     request: ExecutePromptRequest,
     onGenerationStarted?: (selectedModel: string | null) => void,
+    onPhaseChange?: (phase: 'THINKING' | 'GENERATING', selectedModel: string | null) => void,
   ): Promise<GenerationResult> {
     const { signal, ...serializable } = request;
     this.busy = true;
@@ -137,6 +138,7 @@ export class BrokerBrowserClient implements AiStudioBrowserClient {
         {
           signal,
           onStarted: onGenerationStarted,
+          onPhase: onPhaseChange,
         },
       );
     } finally {
@@ -217,6 +219,7 @@ export class BrokerBrowserClient implements AiStudioBrowserClient {
       spawnIfMissing?: boolean;
       signal?: AbortSignal;
       onStarted?: (selectedModel: string | null) => void;
+      onPhase?: (phase: 'THINKING' | 'GENERATING', selectedModel: string | null) => void;
     },
   ): Promise<T> {
     if (options?.signal?.aborted) {
@@ -270,6 +273,10 @@ export class BrokerBrowserClient implements AiStudioBrowserClient {
           }
           if (msg.type === 'started') {
             options?.onStarted?.(msg.selectedModel);
+            continue;
+          }
+          if (msg.type === 'phase') {
+            options?.onPhase?.(msg.phase, msg.selectedModel);
             continue;
           }
           if (msg.type === 'result') {

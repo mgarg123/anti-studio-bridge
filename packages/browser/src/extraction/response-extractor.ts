@@ -1,5 +1,5 @@
 import type { Locator, Page } from 'playwright';
-import { AiStudioBridgeError, createLogger } from '@aistudio-bridge/shared';
+import { AiStudioBridgeError, createLogger, normalizeAiStudioToolbarGlue } from '@aistudio-bridge/shared';
 import {
   AI_STUDIO_SELECTORS,
   findFirstVisibleLocator,
@@ -18,10 +18,12 @@ export class ResponseExtractor {
     previousTurnCount: number,
     timeoutMs = 300_000,
     signal?: AbortSignal,
+    onPhaseChange?: (phase: 'THINKING' | 'GENERATING') => void,
   ): Promise<ExtractedResponse> {
     const deadline = Date.now() + timeoutMs;
     let lastSnapshot = '';
     let stableCount = 0;
+    let lastPhase: 'THINKING' | 'GENERATING' | null = null;
 
     while (Date.now() < deadline) {
       if (signal?.aborted) {
@@ -46,8 +48,22 @@ export class ResponseExtractor {
       const isGenerating = stopButton !== null;
 
       const extracted = await this.tryExtractLatestTurn(page, previousTurnCount);
+      const hasAnswerText = Boolean(extracted && extracted.responseText.trim().length > 0);
+      const hasThinking = Boolean(extracted?.thinkingText && extracted.thinkingText.trim().length > 0);
 
-      if (!isGenerating && extracted && extracted.responseText.trim().length > 0) {
+      if (hasAnswerText) {
+        if (lastPhase !== 'GENERATING') {
+          lastPhase = 'GENERATING';
+          onPhaseChange?.('GENERATING');
+        }
+      } else if ((isGenerating || hasThinking) && lastPhase === null) {
+        if (hasThinking || (await this.hasVisibleThoughtBlock(page, previousTurnCount))) {
+          lastPhase = 'THINKING';
+          onPhaseChange?.('THINKING');
+        }
+      }
+
+      if (!isGenerating && hasAnswerText && extracted) {
         if (extracted.responseText === lastSnapshot) {
           stableCount += 1;
         } else {
@@ -127,11 +143,12 @@ export class ResponseExtractor {
       responseText = responseText.slice(thinkingText.length).trim();
     }
 
-    // Strip common UI chrome labels from turn container and code-block toolbars
-    responseText = responseText
-      .replace(/^Model(?:\s+\d{1,2}:\d{2}(?:\s*[AP]M)?)?\s*\n+/i, '')
-      .replace(/^(?:auto_awesome\s*\n\s*)?Thoughts?(?:\s*\n\s*Expand to view model thoughts)?\s*(?:\n|$)/i, '')
-      .replace(/(?:^|\n)code\n[^\n]{1,30}\ndownload\n(?:expand_less|expand_more)(?:\ncontent_copy)?\n/gi, '\n')
+    // Strip common UI chrome labels and glued code-block toolbars
+    responseText = normalizeAiStudioToolbarGlue(
+      responseText
+        .replace(/^Model(?:\s+\d{1,2}:\d{2}(?:\s*[AP]M)?)?\s*\n+/i, '')
+        .replace(/^(?:auto_awesome\s*\n\s*)?Thoughts?(?:\s*\n\s*Expand to view model thoughts)?\s*(?:\n|$)/i, ''),
+    )
       .replace(/\n(thumb_up|thumb_down|content_copy|more_vert|Copy code)(\s*\n|$)/g, '\n')
       .trim();
 
@@ -153,6 +170,23 @@ export class ResponseExtractor {
       }
     }
     return null;
+  }
+
+  private async hasVisibleThoughtBlock(
+    page: Page,
+    previousTurnCount: number,
+  ): Promise<boolean> {
+    const turnLocator = await this.resolveLatestTurnLocator(page, previousTurnCount);
+    if (!turnLocator) {
+      return false;
+    }
+    for (const selector of AI_STUDIO_SELECTORS.thoughtBlockCandidates) {
+      const visible = await turnLocator.locator(selector).first().isVisible().catch(() => false);
+      if (visible) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private async extractThoughtText(turnLocator: Locator): Promise<string | null> {

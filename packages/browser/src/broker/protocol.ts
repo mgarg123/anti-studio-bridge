@@ -28,6 +28,12 @@ export type BrokerMessage =
     }
   | {
       id: string;
+      type: 'phase';
+      phase: 'THINKING' | 'GENERATING';
+      selectedModel: string | null;
+    }
+  | {
+      id: string;
       type: 'result';
       result: unknown;
     }

@@ -61,6 +61,7 @@ export interface AiStudioBrowserClient {
   executePrompt(
     request: ExecutePromptRequest,
     onGenerationStarted?: (selectedModel: string | null) => void,
+    onPhaseChange?: (phase: 'THINKING' | 'GENERATING', selectedModel: string | null) => void,
   ): Promise<GenerationResult>;
   close(): Promise<void>;
   disconnect?(): Promise<void>;
@@ -396,6 +397,7 @@ export class AiStudioClient implements AiStudioBrowserClient {
   public async executePrompt(
     request: ExecutePromptRequest,
     onGenerationStarted?: (selectedModel: string | null) => void,
+    onPhaseChange?: (phase: 'THINKING' | 'GENERATING', selectedModel: string | null) => void,
   ): Promise<GenerationResult> {
     if (request.signal?.aborted) {
       throw new AiStudioBridgeError('TASK_CANCELLED', 'Task was cancelled before starting.');
@@ -406,7 +408,7 @@ export class AiStudioClient implements AiStudioBrowserClient {
       async () => {
         const startedAt = Date.now();
         const page = await this.ensurePlaygroundWithRecovery(request.newChat ?? true);
-        return this.executeOnPage(page, request, startedAt, onGenerationStarted);
+        return this.executeOnPage(page, request, startedAt, onGenerationStarted, onPhaseChange);
       },
       request.signal,
     );
@@ -420,6 +422,7 @@ export class AiStudioClient implements AiStudioBrowserClient {
     request: ExecutePromptRequest,
     startedAt = Date.now(),
     onGenerationStarted?: (selectedModel: string | null) => void,
+    onPhaseChange?: (phase: 'THINKING' | 'GENERATING', selectedModel: string | null) => void,
   ): Promise<GenerationResult> {
     if (request.signal?.aborted) {
       throw new AiStudioBridgeError('TASK_CANCELLED', 'Task was cancelled before execution.');
@@ -447,6 +450,7 @@ export class AiStudioClient implements AiStudioBrowserClient {
       submission.previousTurnCount,
       request.timeoutMs ?? 300_000,
       request.signal,
+      (phase) => onPhaseChange?.(phase, selectedModel),
     );
 
     const durationMs = Date.now() - startedAt;

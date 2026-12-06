@@ -161,6 +161,14 @@ export async function startBrokerDaemon(config: BrokerDaemonConfig): Promise<Run
                   selectedModel,
                 });
               },
+              (phase, selectedModel) => {
+                sendMessage(socket, {
+                  id: req.id,
+                  type: 'phase',
+                  phase,
+                  selectedModel,
+                });
+              },
             );
             break;
           }

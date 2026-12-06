@@ -64,12 +64,12 @@ export class TaskStore {
   }
 
   /**
-   * Marks any orphaned SUBMITTING/GENERATING tasks from a prior crashed process as FAILED.
+   * Marks any orphaned SUBMITTING/THINKING/GENERATING tasks from a prior crashed process as FAILED.
    */
   public reconcileInterruptedTasks(): number {
     const now = new Date().toISOString();
     const orphaned = this.db
-      .prepare("SELECT id, status FROM tasks WHERE status IN ('SUBMITTING', 'GENERATING')")
+      .prepare("SELECT id, status FROM tasks WHERE status IN ('SUBMITTING', 'THINKING', 'GENERATING')")
       .all() as Array<{ id: string; status: TaskStatus }>;
 
     if (orphaned.length === 0) {

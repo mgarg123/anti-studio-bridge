@@ -241,12 +241,38 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
                   signal,
                 },
                 (activeModel) => {
-                  ctx.taskManager.markGenerating(task.id, activeModel);
-                  sendProgress(
-                    25,
-                    100,
-                    `Generating in Google AI Studio (${activeModel ?? requestedModel ?? 'default'})`,
-                  );
+                  if (thinkingLevel) {
+                    ctx.taskManager.markThinking(task.id, activeModel);
+                    sendProgress(
+                      20,
+                      100,
+                      `Thinking in Google AI Studio (${activeModel ?? requestedModel ?? 'default'})`,
+                    );
+                  } else {
+                    ctx.taskManager.markGenerating(task.id, activeModel);
+                    sendProgress(
+                      40,
+                      100,
+                      `Generating in Google AI Studio (${activeModel ?? requestedModel ?? 'default'})`,
+                    );
+                  }
+                },
+                (phase, activeModel) => {
+                  if (phase === 'THINKING') {
+                    ctx.taskManager.markThinking(task.id, activeModel);
+                    sendProgress(
+                      30,
+                      100,
+                      `Thinking in Google AI Studio (${activeModel ?? requestedModel ?? 'default'})`,
+                    );
+                  } else {
+                    ctx.taskManager.markGenerating(task.id, activeModel);
+                    sendProgress(
+                      55,
+                      100,
+                      `Generating response in Google AI Studio (${activeModel ?? requestedModel ?? 'default'})`,
+                    );
+                  }
                 },
               );
               ctx.taskManager.completeTask(task.id, result);
@@ -364,7 +390,12 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
                 method: 'notifications/progress',
                 params: {
                   progressToken,
-                  progress: task.status === 'GENERATING' ? 50 : 20,
+                  progress:
+                    task.status === 'GENERATING'
+                      ? 65
+                      : task.status === 'THINKING'
+                        ? 35
+                        : 15,
                   total: 100,
                   message: `Task ${task.id}: ${task.status}`,
                 },
