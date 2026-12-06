@@ -5,10 +5,11 @@
   "browserIdleTimeoutMs": 120000,
   "navigationTimeoutMs": 45000,
   "actionTimeoutMs": 15000,
-  "generationTimeoutMs": 300000,
+  "generationTimeoutMs": 600000,
   "defaultContextBudgetTokens": 64000,
   "selectedModel": "Gemini 4 Neon",
   "selectedPreset": "Best Quality",
   "selectedSystemProfileId": "senior-software-engineer",
-  "thinkingLevel": "High"
+  "thinkingLevel": "High",
+  "autoAcknowledgeMediaNotice": true
 }

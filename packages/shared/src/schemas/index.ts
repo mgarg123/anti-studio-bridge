@@ -130,6 +130,7 @@ export const DefaultsConfigSchema = z.object({
   selectedPreset: z.string().nullable(),
   selectedSystemProfileId: z.string().nullable(),
   thinkingLevel: ThinkingLevelSchema.nullable(),
+  autoAcknowledgeMediaNotice: z.boolean().optional().default(true),
 });
 
 export const SystemInstructionProfileSchema = z.object({

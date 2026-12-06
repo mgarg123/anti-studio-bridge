@@ -53,6 +53,12 @@ export const AI_STUDIO_SELECTORS = {
     'ms-prompt-input-wrapper [role="progressbar"]',
     'ms-prompt-media-preview [role="progressbar"]',
   ],
+  mediaAcknowledgeButtonCandidates: [
+    'mat-dialog-container button:has-text("Acknowledge")',
+    '.cdk-overlay-container [role="dialog"] button:has-text("Acknowledge")',
+    '[role="dialog"] button:has-text("Acknowledge")',
+    'button:has-text("Acknowledge")',
+  ],
 
   // Run / Submit button candidates
   runButtonCandidates: [

@@ -20,12 +20,15 @@ export class ResponseExtractor {
     signal?: AbortSignal,
     onPhaseChange?: (phase: 'THINKING' | 'GENERATING') => void,
   ): Promise<ExtractedResponse> {
-    const deadline = Date.now() + timeoutMs;
+    const startTime = Date.now();
+    const maxDeadline = startTime + Math.max(timeoutMs * 3, 1_800_000);
+    let lastActivityAt = startTime;
+    let lastProgressSignature = '';
     let lastSnapshot = '';
     let stableCount = 0;
     let lastPhase: 'THINKING' | 'GENERATING' | null = null;
 
-    while (Date.now() < deadline) {
+    while (Date.now() < maxDeadline && Date.now() - lastActivityAt < timeoutMs) {
       if (signal?.aborted) {
         const stopBtn = await findFirstVisibleLocator(
           page,
@@ -50,6 +53,12 @@ export class ResponseExtractor {
       const extracted = await this.tryExtractLatestTurn(page, previousTurnCount);
       const hasAnswerText = Boolean(extracted && extracted.responseText.trim().length > 0);
       const hasThinking = Boolean(extracted?.thinkingText && extracted.thinkingText.trim().length > 0);
+
+      const progressSignature = `${extracted?.thinkingText?.length ?? 0}:${extracted?.responseText?.length ?? 0}`;
+      if (progressSignature !== lastProgressSignature) {
+        lastProgressSignature = progressSignature;
+        lastActivityAt = Date.now();
+      }
 
       if (hasAnswerText) {
         if (lastPhase !== 'GENERATING') {
@@ -100,9 +109,13 @@ export class ResponseExtractor {
       await page.waitForTimeout(700);
     }
 
+    const elapsedMs = Date.now() - startTime;
+    const stalledMs = Date.now() - lastActivityAt;
     throw new AntiStudioBridgeError(
       'GENERATION_TIMEOUT',
-      `Timed out waiting for AI Studio generation completion after ${timeoutMs}ms.`,
+      stalledMs >= timeoutMs
+        ? `Timed out after ${stalledMs}ms with no generation progress (total elapsed: ${elapsedMs}ms).`
+        : `Timed out after reaching maximum generation cap of ${elapsedMs}ms.`,
     );
   }
 

@@ -12,7 +12,16 @@ export interface SubmissionContext {
   previousTurnCount: number;
 }
 
+export interface PromptSubmitterOptions {
+  autoAcknowledgeMediaNotice?: boolean;
+}
+
 export class PromptSubmitter {
+  private readonly autoAcknowledgeMediaNotice: boolean;
+
+  constructor(options: PromptSubmitterOptions = {}) {
+    this.autoAcknowledgeMediaNotice = options.autoAcknowledgeMediaNotice ?? true;
+  }
   public async countModelTurns(page: Page): Promise<number> {
     for (const selector of AI_STUDIO_SELECTORS.modelTurnCandidates) {
       const count = await page.locator(selector).count().catch(() => 0);
@@ -104,6 +113,7 @@ export class PromptSubmitter {
     }
 
     if (attachments.length > 0) {
+      await this.handleMediaAcknowledgementDialog(page, signal);
       await this.waitForAttachmentsReady(page, signal);
     }
 
@@ -222,6 +232,39 @@ export class PromptSubmitter {
       menuUploadItem.click(),
     ]);
     await menuChooser.setFiles(attachments);
+  }
+
+  private async handleMediaAcknowledgementDialog(
+    page: Page,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    if (signal?.aborted) {
+      throw new AntiStudioBridgeError('TASK_CANCELLED', 'Task was cancelled during media acknowledgement.');
+    }
+
+    const acknowledgeBtn = await findFirstVisibleLocator(
+      page,
+      AI_STUDIO_SELECTORS.mediaAcknowledgeButtonCandidates,
+      1200,
+    );
+    if (!acknowledgeBtn) {
+      return;
+    }
+
+    if (!this.autoAcknowledgeMediaNotice) {
+      throw new AntiStudioBridgeError(
+        'SUBMISSION_FAILED',
+        'AI Studio requires acknowledging the first-time media upload notice.',
+        {
+          remediation:
+            'Click "Acknowledge" in the AI Studio browser window and retry, or enable autoAcknowledgeMediaNotice in config/defaults.json.',
+        },
+      );
+    }
+
+    logger.info('Auto-acknowledging AI Studio first-time media upload notice');
+    await acknowledgeBtn.click();
+    await acknowledgeBtn.waitFor({ state: 'hidden', timeout: 3000 }).catch(() => undefined);
   }
 
   private async waitForAttachmentsReady(page: Page, signal?: AbortSignal): Promise<void> {
