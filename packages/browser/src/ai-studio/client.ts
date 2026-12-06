@@ -42,7 +42,31 @@ export interface ExecutePromptRequest {
   signal?: AbortSignal;
 }
 
-export class AiStudioClient {
+export interface AiStudioBrowserClient {
+  isBusy(): boolean;
+  isHeadless(): boolean;
+  getIdleTimeoutMs(): number;
+  launchForAuth(options?: { forceHeaded?: boolean }): Promise<BrowserHealthStatus>;
+  getHealthStatus(): Promise<BrowserHealthStatus>;
+  listModels(): Promise<DiscoveredModel[]>;
+  verifySelectors(): Promise<SelectorHealthReport>;
+  discoverRunSettings(requestedModel?: string): Promise<DiscoveredRunSettings>;
+  applySettingsLive(request: {
+    requestedModel: string | null;
+    thinkingLevel: ThinkingLevel | null;
+    systemInstructions: string | null;
+    tools?: ToolToggles;
+    advanced?: AdvancedRunSettings;
+  }): Promise<AppliedBrowserSettings>;
+  executePrompt(
+    request: ExecutePromptRequest,
+    onGenerationStarted?: (selectedModel: string | null) => void,
+  ): Promise<GenerationResult>;
+  close(): Promise<void>;
+  disconnect?(): Promise<void>;
+}
+
+export class AiStudioClient implements AiStudioBrowserClient {
   private readonly session: BrowserSessionManager;
   private readonly navigator: AiStudioNavigator;
   private readonly modelManager: AiStudioModelManager;
@@ -73,6 +97,10 @@ export class AiStudioClient {
 
   public isBusy(): boolean {
     return this.activeOperation !== null;
+  }
+
+  public isLaunched(): boolean {
+    return this.session.isLaunched();
   }
 
   public isHeadless(): boolean {
@@ -461,6 +489,10 @@ export class AiStudioClient {
     this.clearIdleTimer();
     this.suppressIdleClose = false;
     await this.session.close();
+  }
+
+  public async disconnect(): Promise<void> {
+    await this.close();
   }
 }
 

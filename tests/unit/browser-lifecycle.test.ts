@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AiStudioClient } from '@aistudio-bridge/browser';
+import { AiStudioClient, BrokerBrowserClient, startBrokerDaemon } from '@aistudio-bridge/browser';
 
 describe('AiStudioClient browser lifecycle and idle release', () => {
   const dirs: string[] = [];
@@ -123,5 +123,39 @@ describe('AiStudioClient browser lifecycle and idle release', () => {
 
     await new Promise((resolve) => setTimeout(resolve, 110));
     expect(closeSpy).not.toHaveBeenCalled();
+  });
+
+  it('shares a single broker daemon across concurrent clients over Unix socket', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aistudio-broker-unit-'));
+    dirs.push(tmpDir);
+    const profileDir = path.join(tmpDir, 'profile');
+    const socketPath = path.join(tmpDir, 'broker.sock');
+
+    // Before daemon starts, getHealthStatus returns not_launched without spawning
+    const coldClient = new BrokerBrowserClient({ profileDir, headless: true }, undefined, socketPath);
+    const coldHealth = await coldClient.getHealthStatus();
+    expect(coldHealth.browserLaunched).toBe(false);
+    expect(coldHealth.pageState).toBe('not_launched');
+
+    const daemon = await startBrokerDaemon({
+      sessionOptions: { profileDir, headless: true, idleTimeoutMs: 0 },
+      socketPath,
+      idleExitMs: 0,
+    });
+
+    try {
+      const clientA = new BrokerBrowserClient({ profileDir, headless: true }, undefined, socketPath);
+      const clientB = new BrokerBrowserClient({ profileDir, headless: true }, undefined, socketPath);
+
+      const [healthA, healthB] = await Promise.all([
+        clientA.getHealthStatus(),
+        clientB.getHealthStatus(),
+      ]);
+      expect(healthA.browserLaunched).toBe(false);
+      expect(healthB.browserLaunched).toBe(false);
+      expect(healthA.profileDir).toBe(profileDir);
+    } finally {
+      await daemon.close();
+    }
   });
 });

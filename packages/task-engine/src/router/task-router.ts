@@ -1,5 +1,7 @@
 import type { TaskType, ThinkingLevel } from '@aistudio-bridge/shared';
 
+export const DEFAULT_PRIORITY_MODEL = 'Gemini 4 Neon';
+
 export interface RouteTaskInput {
   taskType: TaskType;
   taskDescription: string;
@@ -9,6 +11,7 @@ export interface RouteTaskInput {
 
 export interface TaskRoutingDecision {
   taskType: TaskType;
+  recommendedModel: string;
   recommendedPreset: 'Best Quality' | 'Balanced' | 'Fast';
   recommendedProfileId: string;
   recommendedThinkingLevel: ThinkingLevel;
@@ -20,6 +23,14 @@ const COMPLEXITY_KEYWORDS =
   /\b(architect|migration|concurrency|race|deadlock|security|vulnerab|refactor|end-to-end|distributed|performance|bottleneck)\b/i;
 
 export function routeTaskDeterministically(input: RouteTaskInput): TaskRoutingDecision {
+  const decision = computeRoutingDecision(input);
+  return {
+    recommendedModel: DEFAULT_PRIORITY_MODEL,
+    ...decision,
+  };
+}
+
+function computeRoutingDecision(input: RouteTaskInput): Omit<TaskRoutingDecision, 'recommendedModel'> {
   const isComplexPrompt =
     COMPLEXITY_KEYWORDS.test(input.taskDescription) ||
     (input.selectedFileCount ?? 0) >= 12 ||

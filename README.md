@@ -43,8 +43,8 @@ Antigravity IDE
    ├── Patch Engine (@aistudio-bridge/patch-engine)
    │     └── Unified diff validation, preview, backup/rollback, safe test runner
    └── Browser Automation (@aistudio-bridge/browser)
-         └── Playwright launchPersistentContext (dedicated data/browser-profile/)
-               └── Real Google Chrome ──► Google AI Studio UI
+         └── Shared Unix-socket browser broker daemon ──► Playwright launchPersistentContext
+               └── Real Google Chrome (dedicated data/browser-profile/) ──► Google AI Studio UI
 ```
 
 ### Workspace Packages & Apps
@@ -122,12 +122,13 @@ Copy `.env.example` to `.env` if you want to override runtime paths, browser exe
 | `AISTUDIO_DATA_DIR` | `"./data"` | Override the local data directory for SQLite, tasks, patches, and `browser-profile/` (defaults to `<repo>/data`). |
 | `AISTUDIO_HEADLESS` | `"false"` | Run Chrome headless; `"false"` is recommended for initial `auth` (`true` / `1` supported once signed in). |
 | `AISTUDIO_BROWSER_IDLE_TIMEOUT_MS` | `"120000"` | Automatically close idle Chrome context after N ms to release the `data/browser-profile/` lock (`0` disables). |
+| `AISTUDIO_DISABLE_BROKER` | `"0"` | Set to `"1"` to bypass the shared Unix-socket browser broker daemon and run Chrome in-process. |
 | `AISTUDIO_LOG_LEVEL` | `"info"` | Pino logging level: `trace \| debug \| info \| warn \| error`. |
 | `AISTUDIO_LOG_PRETTY` | `"0"` | Set to `"1"` for human-readable logs on `stderr` (MCP never logs to `stdout`). |
 
 ### Configuration Files (`config/`)
 
-- **`config/defaults.json`**: Default AI Studio URL (`https://aistudio.google.com/prompts/new_chat`), Chrome executable path, headless flag, `browserIdleTimeoutMs` (`120000`), timeouts (`navigationTimeoutMs`: `45000`, `actionTimeoutMs`: `15000`, `generationTimeoutMs`: `300000`), `defaultContextBudgetTokens` (`64000`), and initial model/preset/profile/thinking defaults (`selectedPreset`: `"Balanced"`, `selectedSystemProfileId`: `"senior-software-engineer"`, `thinkingLevel`: `"Medium"`).
+- **`config/defaults.json`**: Default AI Studio URL (`https://aistudio.google.com/prompts/new_chat`), Chrome executable path, headless flag, `browserIdleTimeoutMs` (`120000`), timeouts (`navigationTimeoutMs`: `45000`, `actionTimeoutMs`: `15000`, `generationTimeoutMs`: `300000`), `defaultContextBudgetTokens` (`64000`), and initial model/preset/profile/thinking defaults (`selectedModel`: `"Gemini 4 Neon"`, `selectedPreset`: `"Balanced"`, `selectedSystemProfileId`: `"senior-software-engineer"`, `thinkingLevel`: `"Medium"`).
 - **`config/profiles.json`**:
   - **Built-in System Instruction Profiles**: `senior-software-engineer`, `code-reviewer`, `implementation-engineer`, `architecture-expert`, `debugging-expert`, and `minimal-response` (plus user-created profiles via `aistudio_manage_profiles`).
   - **Built-in Configuration Presets**: `Best Quality` (`High` thinking), `Balanced` (`Medium` thinking), `Fast` (`Low` thinking), and `Custom` (plus user-saved presets via `aistudio_manage_presets`).

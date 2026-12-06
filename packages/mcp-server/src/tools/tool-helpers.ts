@@ -1,5 +1,5 @@
 import { toAiStudioBridgeError, type AiStudioPaths } from '@aistudio-bridge/shared';
-import type { AiStudioClient } from '@aistudio-bridge/browser';
+import type { AiStudioBrowserClient } from '@aistudio-bridge/browser';
 import type {
   SettingsStore,
   TaskArtifactStore,
@@ -15,7 +15,7 @@ export interface AiStudioRuntimeContext {
   settingsStore: SettingsStore;
   taskManager: TaskManager;
   taskQueue: TaskExecutionQueue;
-  browserClient: AiStudioClient;
+  browserClient: AiStudioBrowserClient;
 }
 
 export function jsonTextResult(data: unknown) {

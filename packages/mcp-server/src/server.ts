@@ -3,7 +3,7 @@ import {
   createLogger,
   resolveAiStudioPaths,
 } from '@aistudio-bridge/shared';
-import { AiStudioClient } from '@aistudio-bridge/browser';
+import { createBrowserClient } from '@aistudio-bridge/browser';
 import {
   SettingsStore,
   TaskArtifactStore,
@@ -26,7 +26,7 @@ export function createAiStudioRuntime(rootDir?: string): AiStudioRuntimeContext 
   const taskQueue = new TaskExecutionQueue();
   const defaults = settingsStore.getDefaults();
 
-  const browserClient = new AiStudioClient(
+  const browserClient = createBrowserClient(
     {
       profileDir: paths.browserProfileDir,
       chromeExecutablePath: defaults.chromeExecutablePath,
@@ -84,8 +84,11 @@ export async function shutdownRuntime(runtime: AiStudioRuntimeContext): Promise<
     }
   }
 
-  await runtime.browserClient.close().catch((err) => {
-    logger.warn({ err }, 'Error closing browser client during shutdown');
+  const cleanupBrowser = runtime.browserClient.disconnect
+    ? runtime.browserClient.disconnect()
+    : runtime.browserClient.close();
+  await cleanupBrowser.catch((err) => {
+    logger.warn({ err }, 'Error disconnecting browser client during shutdown');
   });
   runtime.taskStore.close();
 }

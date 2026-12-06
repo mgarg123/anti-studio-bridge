@@ -10,6 +10,7 @@ import {
   AiStudioNavigator,
   AiStudioSettingsManager,
   BrowserSessionManager,
+  PromptSubmitter,
   resolveChromeExecutable,
 } from '@aistudio-bridge/browser';
 
@@ -157,7 +158,11 @@ describe('browser automation against mock AI Studio fixture', () => {
       const livePid = process.ppid > 0 && process.ppid !== process.pid ? process.ppid : 1;
       fs.symlinkSync(`${os.hostname()}-${livePid}`, path.join(tmpProfile, 'SingletonLock'));
 
-      const session = new BrowserSessionManager({ profileDir: tmpProfile, headless: true });
+      const session = new BrowserSessionManager({
+        profileDir: tmpProfile,
+        headless: true,
+        lockWaitTimeoutMs: 200,
+      });
       await expect(session.launch()).rejects.toMatchObject({
         code: 'BROWSER_NOT_AVAILABLE',
       });
@@ -165,4 +170,27 @@ describe('browser automation against mock AI Studio fixture', () => {
       fs.rmSync(tmpProfile, { recursive: true, force: true });
     }
   });
+
+  it('injects large prompts (>8000 chars) rapidly without fill timeout or truncation', async () => {
+    const browser = await chromium.launch({
+      headless: true,
+      ...(executablePath ? { executablePath } : {}),
+    });
+    try {
+      const page = await browser.newPage();
+      await page.goto(`file://${fixturePath}`);
+
+      const largePrompt = 'A'.repeat(120_000);
+      const submitter = new PromptSubmitter();
+      const ctx = await submitter.submitPrompt(page, largePrompt);
+      expect(ctx.previousTurnCount).toBe(0);
+
+      const valueLength = await page
+        .locator('#prompt-input')
+        .evaluate((el) => (el as HTMLTextAreaElement).value.length);
+      expect(valueLength).toBe(120_000);
+    } finally {
+      await browser.close();
+    }
+  }, 20_000);
 });

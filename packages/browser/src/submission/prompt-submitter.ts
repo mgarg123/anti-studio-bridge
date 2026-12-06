@@ -50,7 +50,12 @@ export class PromptSubmitter {
     await input.click();
     const tagName = await input.evaluate((el) => el.tagName.toLowerCase());
     if (tagName === 'textarea' || tagName === 'input') {
-      await input.fill(promptText);
+      if (promptText.length > 8_000) {
+        logger.debug({ promptLength: promptText.length }, 'Injecting large prompt directly into input element');
+        await injectTextValue(input, promptText);
+      } else {
+        await input.fill(promptText, { timeout: 30_000 });
+      }
       const actualValue = await input.inputValue().catch(() => '');
       if (actualValue.length !== promptText.length) {
         throw new AiStudioBridgeError(
@@ -62,7 +67,7 @@ export class PromptSubmitter {
         );
       }
     } else {
-      await input.fill(promptText).catch(async () => {
+      await input.fill(promptText, { timeout: 30_000 }).catch(async () => {
         await page.keyboard.insertText(promptText);
       });
     }
@@ -86,7 +91,15 @@ export class PromptSubmitter {
       );
     }
 
-    const disabled = await runButton.isDisabled().catch(() => false);
+    let disabled = await runButton.isDisabled().catch(() => false);
+    if (disabled && (tagName === 'textarea' || tagName === 'input') && promptText.length > 8_000) {
+      // Nudge Angular/framework reactive form change detection via a synthetic keyboard edit at the end
+      await input.press('End').catch(() => undefined);
+      await page.keyboard.type(' ').catch(() => undefined);
+      await page.keyboard.press('Backspace').catch(() => undefined);
+      await page.waitForTimeout(200);
+      disabled = await runButton.isDisabled().catch(() => false);
+    }
     if (disabled) {
       throw new AiStudioBridgeError(
         'SUBMISSION_FAILED',
@@ -160,4 +173,30 @@ export class PromptSubmitter {
       },
     );
   }
+}
+
+async function injectTextValue(
+  input: ReturnType<Page['locator']>,
+  value: string,
+): Promise<void> {
+  await input.evaluate((el, text) => {
+    const proto =
+      el instanceof HTMLTextAreaElement
+        ? HTMLTextAreaElement.prototype
+        : HTMLInputElement.prototype;
+    const descriptor = Object.getOwnPropertyDescriptor(proto, 'value');
+    if (descriptor?.set) {
+      descriptor.set.call(el, text);
+    } else {
+      (el as HTMLTextAreaElement | HTMLInputElement).value = text;
+    }
+    el.dispatchEvent(
+      new InputEvent('input', {
+        bubbles: true,
+        inputType: 'insertFromPaste',
+        data: null,
+      }),
+    );
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  }, value);
 }

@@ -6,3 +6,6 @@ export * from './ai-studio/client.js';
 export * from './settings/settings-manager.js';
 export * from './submission/prompt-submitter.js';
 export * from './extraction/response-extractor.js';
+export * from './broker/protocol.js';
+export * from './broker/daemon.js';
+export * from './broker/client.js';

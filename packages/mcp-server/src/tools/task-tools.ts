@@ -34,7 +34,9 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
           taskDescription: input.task_description,
         });
         if (input.apply_settings) {
+          const current = ctx.settingsStore.getSettings();
           ctx.settingsStore.updateSettings({
+            ...(current.selectedModel === null ? { selectedModel: decision.recommendedModel } : {}),
             presetName: decision.recommendedPreset,
             systemProfileId: decision.recommendedProfileId,
             thinkingLevel: decision.recommendedThinkingLevel,
@@ -95,7 +97,11 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
             taskType: input.task_type,
             taskDescription: input.task_description,
           });
+          const current = ctx.settingsStore.getSettings();
           ctx.settingsStore.updateSettings({
+            ...(current.selectedModel === null
+              ? { selectedModel: routingDecision.recommendedModel }
+              : {}),
             presetName: routingDecision.recommendedPreset,
             systemProfileId: routingDecision.recommendedProfileId,
             thinkingLevel: routingDecision.recommendedThinkingLevel,
@@ -186,16 +192,34 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
         'Queue and submit a previously prepared task to Google AI Studio. Supports priority ordering, follow-up thread continuation, and async polling.',
       inputSchema: SubmitTaskInputSchema,
     },
-    async (input) => {
+    async (input, toolCtx) => {
       try {
         const task = ctx.taskManager.beginSubmission(input.task_id, input.force_resubmit);
         const settings = ctx.settingsStore.getSettings();
         const defaults = ctx.settingsStore.getDefaults();
         const promptText = ctx.artifactStore.readPrompt(task);
         const systemInstructions = ctx.settingsStore.resolveEffectiveSystemInstructions(settings);
-        const requestedModel = task.selectedModel ?? settings.selectedModel;
+        const requestedModel = task.selectedModel ?? settings.selectedModel ?? defaults.selectedModel;
         const thinkingLevel = task.thinkingLevel ?? settings.thinkingLevel;
         const timeoutMs = input.timeout_ms ?? defaults.generationTimeoutMs;
+
+        const progressToken = toolCtx?.mcpReq?._meta?.progressToken;
+        const sendProgress = (progress: number, total: number, message: string): void => {
+          if (progressToken === undefined) {
+            return;
+          }
+          void toolCtx.mcpReq
+            .notify({
+              method: 'notifications/progress',
+              params: {
+                progressToken,
+                progress,
+                total,
+                message,
+              },
+            })
+            .catch(() => undefined);
+        };
 
         const queued = ctx.taskQueue.enqueue(
           task.id,
@@ -216,6 +240,11 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
                 },
                 (activeModel) => {
                   ctx.taskManager.markGenerating(task.id, activeModel);
+                  sendProgress(
+                    25,
+                    100,
+                    `Generating in Google AI Studio (${activeModel ?? requestedModel ?? 'default'})`,
+                  );
                 },
               );
               ctx.taskManager.completeTask(task.id, result);
@@ -247,7 +276,38 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
           });
         }
 
-        await queued.promise;
+        sendProgress(5, 100, `Queued task ${task.id} (position ${queued.position})`);
+        let heartbeatProgress = 30;
+        const heartbeatTimer =
+          progressToken !== undefined
+            ? setInterval(() => {
+                heartbeatProgress = Math.min(95, heartbeatProgress + 5);
+                const latest = ctx.taskStore.getTask(task.id);
+                sendProgress(
+                  heartbeatProgress,
+                  100,
+                  `Task ${task.id}: ${latest?.status ?? 'RUNNING'}`,
+                );
+              }, 10_000)
+            : null;
+        heartbeatTimer?.unref?.();
+
+        const reqSignal = toolCtx?.mcpReq?.signal;
+        const onClientAbort = () => {
+          ctx.taskQueue.cancel(task.id);
+        };
+        reqSignal?.addEventListener('abort', onClientAbort, { once: true });
+
+        try {
+          await queued.promise;
+        } finally {
+          if (heartbeatTimer !== null) {
+            clearInterval(heartbeatTimer);
+          }
+          reqSignal?.removeEventListener('abort', onClientAbort);
+        }
+
+        sendProgress(100, 100, `Completed task ${task.id}`);
         const completed = ctx.taskStore.getTaskOrThrow(task.id);
         const compact = ctx.artifactStore.readResult(completed, 'compact');
 

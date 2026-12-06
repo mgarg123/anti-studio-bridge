@@ -7,7 +7,7 @@ import {
   resolveAiStudioPaths,
   toAiStudioBridgeError,
 } from '@aistudio-bridge/shared';
-import { AiStudioClient, BrowserSessionManager, collectDomDiagnostics } from '@aistudio-bridge/browser';
+import { BrowserSessionManager, collectDomDiagnostics, createBrowserClient } from '@aistudio-bridge/browser';
 import { applyPatchSafely, previewPatch, rollbackPatch, runPostPatchVerification } from '@aistudio-bridge/patch-engine';
 import { runDoctor } from './doctor.js';
 import { installAiStudioBridge, uninstallAiStudioBridge } from './install.js';
@@ -40,7 +40,7 @@ async function main(): Promise<void> {
       ? false
       : defaults.headless;
 
-  const client = new AiStudioClient(
+  const client = createBrowserClient(
     {
       profileDir: paths.browserProfileDir,
       chromeExecutablePath: defaults.chromeExecutablePath,
@@ -409,7 +409,7 @@ async function main(): Promise<void> {
           {
             taskId: activeTask.id,
             promptText: artifactStore.readPrompt(activeTask),
-            requestedModel: effectiveSettings.selectedModel,
+            requestedModel: effectiveSettings.selectedModel ?? defaults.selectedModel,
             thinkingLevel: effectiveSettings.thinkingLevel,
             systemInstructions: settingsStore.resolveEffectiveSystemInstructions(effectiveSettings),
             tools: effectiveSettings.tools,
@@ -477,7 +477,7 @@ Commands:
     console.error(JSON.stringify(bridgeErr.toJSON(), null, 2));
     process.exitCode = 1;
   } finally {
-    await client.close();
+    await (client.disconnect ? client.disconnect() : client.close());
     taskStore.close();
   }
 }

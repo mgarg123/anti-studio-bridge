@@ -63,7 +63,7 @@ export class SettingsStore {
         actionTimeoutMs: 15_000,
         generationTimeoutMs: 300_000,
         defaultContextBudgetTokens: 64_000,
-        selectedModel: null,
+        selectedModel: 'Gemini 4 Neon',
         selectedPreset: 'Balanced',
         selectedSystemProfileId: 'senior-software-engineer',
         thinkingLevel: 'Medium',
