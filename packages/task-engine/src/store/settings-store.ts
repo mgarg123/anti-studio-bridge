@@ -25,6 +25,7 @@ export interface DefaultsConfig {
   aiStudioUrl: string;
   chromeExecutablePath: string;
   headless: boolean;
+  browserIdleTimeoutMs?: number;
   navigationTimeoutMs: number;
   actionTimeoutMs: number;
   generationTimeoutMs: number;
@@ -57,6 +58,7 @@ export class SettingsStore {
         aiStudioUrl: 'https://aistudio.google.com/prompts/new_chat',
         chromeExecutablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
         headless: false,
+        browserIdleTimeoutMs: 120_000,
         navigationTimeoutMs: 45_000,
         actionTimeoutMs: 15_000,
         generationTimeoutMs: 300_000,
@@ -84,14 +86,24 @@ export class SettingsStore {
   }
 
   public getDefaults(): DefaultsConfig {
+    const rawHeadless = process.env['AISTUDIO_HEADLESS'];
+    const parsedHeadless =
+      rawHeadless !== undefined
+        ? ['true', '1', 'yes'].includes(rawHeadless.trim().toLowerCase())
+        : this.defaults.headless;
+
+    const rawIdleTimeout = process.env['AISTUDIO_BROWSER_IDLE_TIMEOUT_MS'];
+    const parsedIdleTimeout =
+      rawIdleTimeout !== undefined && /^\d+$/.test(rawIdleTimeout.trim())
+        ? Number(rawIdleTimeout.trim())
+        : this.defaults.browserIdleTimeoutMs;
+
     return {
       ...this.defaults,
       chromeExecutablePath:
         process.env['AISTUDIO_CHROME_PATH'] ?? this.defaults.chromeExecutablePath,
-      headless:
-        process.env['AISTUDIO_HEADLESS'] !== undefined
-          ? process.env['AISTUDIO_HEADLESS'] === 'true'
-          : this.defaults.headless,
+      headless: parsedHeadless,
+      ...(parsedIdleTimeout !== undefined ? { browserIdleTimeoutMs: parsedIdleTimeout } : {}),
     };
   }
 

@@ -51,6 +51,9 @@ export class AiStudioClient {
   private readonly extractor: ResponseExtractor;
   private browserLock: Promise<void> = Promise.resolve();
   private activeOperation: string | null = null;
+  private waiterCount = 0;
+  private idleTimer: NodeJS.Timeout | null = null;
+  private suppressIdleClose = false;
   private lastKnownHealth: Pick<
     BrowserHealthStatus,
     'currentUrl' | 'authState' | 'pageState' | 'selectedModel' | 'availableThinkingLevels'
@@ -72,6 +75,55 @@ export class AiStudioClient {
     return this.activeOperation !== null;
   }
 
+  public isHeadless(): boolean {
+    return this.session.isHeadless();
+  }
+
+  public getIdleTimeoutMs(): number {
+    return this.session.getIdleTimeoutMs();
+  }
+
+  private clearIdleTimer(): void {
+    if (this.idleTimer !== null) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+  }
+
+  private scheduleIdleClose(): void {
+    this.clearIdleTimer();
+    const idleTimeoutMs = this.session.getIdleTimeoutMs();
+    if (
+      idleTimeoutMs <= 0 ||
+      this.suppressIdleClose ||
+      this.activeOperation !== null ||
+      this.waiterCount > 0 ||
+      !this.session.isLaunched()
+    ) {
+      return;
+    }
+
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = null;
+      if (
+        this.activeOperation !== null ||
+        this.waiterCount > 0 ||
+        this.suppressIdleClose ||
+        !this.session.isLaunched()
+      ) {
+        return;
+      }
+      logger.info(
+        { idleTimeoutMs },
+        'Closing idle Chrome browser context to release profile lock',
+      );
+      void this.session.close().catch((err) => {
+        logger.warn({ err }, 'Error closing idle browser context');
+      });
+    }, idleTimeoutMs);
+    this.idleTimer.unref?.();
+  }
+
   /**
    * Serializes all browser tab operations so concurrent MCP calls cannot collide on the active page.
    * Supports aborting cleanly while queued so cancelled tasks fail fast without blocking behind prior work.
@@ -84,6 +136,9 @@ export class AiStudioClient {
     if (signal?.aborted) {
       throw new AiStudioBridgeError('TASK_CANCELLED', 'Task was cancelled before acquiring browser lock.');
     }
+
+    this.waiterCount += 1;
+    this.clearIdleTimer();
 
     let release!: () => void;
     const prev = this.browserLock;
@@ -122,9 +177,11 @@ export class AiStudioClient {
 
       acquired = true;
       this.activeOperation = operationName;
+      this.clearIdleTimer();
       logger.debug({ operationName }, 'Acquired browser execution lock');
       return await fn();
     } finally {
+      this.waiterCount = Math.max(0, this.waiterCount - 1);
       if (acquired) {
         this.activeOperation = null;
         release();
@@ -133,18 +190,24 @@ export class AiStudioClient {
         // Unblock subsequent waiters once the prior lock holder settles
         prev.then(release, release);
       }
+      if (this.waiterCount === 0 && this.activeOperation === null) {
+        this.scheduleIdleClose();
+      }
     }
   }
 
-  public async launchForAuth(): Promise<BrowserHealthStatus> {
+  public async launchForAuth(options?: { forceHeaded?: boolean }): Promise<BrowserHealthStatus> {
     return this.withBrowserLock('launchForAuth', async () => {
-      const page = await this.session.getPage();
+      const headlessOverride = options?.forceHeaded ? false : undefined;
+      const page = await this.session.getPage(headlessOverride);
       try {
         await this.navigator.ensurePlayground(page, false);
       } catch {
         // Expected if user is not yet signed in; browser remains open for manual login
       }
-      return this.inspectHealthUnsafe();
+      const health = await this.inspectHealthUnsafe();
+      this.suppressIdleClose = health.authState !== 'authenticated';
+      return health;
     });
   }
 
@@ -377,6 +440,7 @@ export class AiStudioClient {
    * Attempts pre-submission recovery once if the persistent browser context crashed or closed.
    */
   private async ensurePlaygroundWithRecovery(forceNewChat: boolean): Promise<Page> {
+    this.suppressIdleClose = false;
     try {
       const page = await this.session.getPage();
       await this.navigator.ensurePlayground(page, forceNewChat);
@@ -394,6 +458,8 @@ export class AiStudioClient {
   }
 
   public async close(): Promise<void> {
+    this.clearIdleTimer();
+    this.suppressIdleClose = false;
     await this.session.close();
   }
 }

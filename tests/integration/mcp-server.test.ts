@@ -234,8 +234,17 @@ describe('MCP stdio server smoke test', () => {
       };
       expect((promptsList.result?.prompts ?? []).map((p) => p.name)).toContain('delegate-review');
     } finally {
-      child.kill('SIGTERM');
-      await new Promise((resolve) => child.once('exit', resolve));
+      child.stdin.end();
+      const exitCode = await new Promise<number | null>((resolve) => {
+        const timer = setTimeout(() => {
+          child.kill('SIGTERM');
+        }, 3000);
+        child.once('exit', (code) => {
+          clearTimeout(timer);
+          resolve(code);
+        });
+      });
+      expect(exitCode).toBe(0);
       fs.rmSync(tmpDataDir, { recursive: true, force: true });
     }
   }, 15_000);

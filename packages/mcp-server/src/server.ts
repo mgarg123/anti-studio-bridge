@@ -31,6 +31,7 @@ export function createAiStudioRuntime(rootDir?: string): AiStudioRuntimeContext 
       profileDir: paths.browserProfileDir,
       chromeExecutablePath: defaults.chromeExecutablePath,
       headless: defaults.headless,
+      idleTimeoutMs: defaults.browserIdleTimeoutMs ?? 120_000,
       navigationTimeoutMs: defaults.navigationTimeoutMs,
       actionTimeoutMs: defaults.actionTimeoutMs,
     },

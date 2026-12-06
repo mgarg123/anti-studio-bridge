@@ -96,6 +96,7 @@ export const DefaultsConfigSchema = z.object({
   aiStudioUrl: z.string().url(),
   chromeExecutablePath: z.string().min(1),
   headless: z.boolean(),
+  browserIdleTimeoutMs: z.number().int().min(0).optional(),
   navigationTimeoutMs: z.number().int().positive(),
   actionTimeoutMs: z.number().int().positive(),
   generationTimeoutMs: z.number().int().positive(),

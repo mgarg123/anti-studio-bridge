@@ -20,6 +20,7 @@
     "cli": "node apps/cli/dist/index.js",
     "mcp": "node packages/mcp-server/dist/index.js",
     "install:global": "node apps/cli/dist/index.js install",
+    "install:global:headless": "node apps/cli/dist/index.js install --headless",
     "uninstall:global": "node apps/cli/dist/index.js uninstall",
     "doctor": "node apps/cli/dist/index.js doctor"
   },

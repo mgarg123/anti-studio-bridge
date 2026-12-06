@@ -5,7 +5,7 @@ The AIStudio Bridge MCP server (`@aistudio-bridge/mcp-server`) runs over `stdio`
 ## Tools
 
 ### Discovery & Health
-- **`aistudio_status`**: Check MCP server health, browser auth state, queue snapshot, active settings, and optional `verify_selectors` UI landmark check (`launch_browser?`, `verify_selectors?`).
+- **`aistudio_status`**: Check MCP server health, browser auth/headless state, queue snapshot, active settings, and optional `close_browser` / `verify_selectors` UI landmark check (`launch_browser?`, `close_browser?`, `verify_selectors?`).
 - **`aistudio_list_models`**: Discover available models from the visible Google AI Studio interface (`use_cache?`, `include_descriptions?`).
 - **`aistudio_discover_settings`**: Inspect visible Run Settings for the current or specified model (`model?`).
 

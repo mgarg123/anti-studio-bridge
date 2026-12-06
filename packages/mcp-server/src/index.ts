@@ -30,12 +30,20 @@ if (isExecutedDirectly()) {
     },
   });
 
-  const cleanup = async () => {
+  let shuttingDown = false;
+  const cleanup = async (reason: string) => {
+    if (shuttingDown) {
+      return;
+    }
+    shuttingDown = true;
+    logger.info({ reason }, 'Shutting down AIStudio Bridge MCP server');
     await handle.close().catch(() => undefined);
     await shutdownRuntime(runtime);
     process.exit(0);
   };
 
-  process.once('SIGINT', cleanup);
-  process.once('SIGTERM', cleanup);
+  process.once('SIGINT', () => void cleanup('SIGINT'));
+  process.once('SIGTERM', () => void cleanup('SIGTERM'));
+  process.stdin.once('close', () => void cleanup('stdin_close'));
+  process.stdin.once('end', () => void cleanup('stdin_end'));
 }

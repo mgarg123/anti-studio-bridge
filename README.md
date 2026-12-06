@@ -97,6 +97,9 @@ npm run cli -- e2e
 
 # 6. Register globally in Antigravity (~/.gemini/config/mcp_config.json + skill)
 npm run install:global
+
+# Or register globally with headless Chrome enabled by default (after running `auth` once)
+npm run install:global:headless
 ```
 
 After `npm run install:global`, refresh MCP servers in Antigravity (**Additional Options (`...`) > MCP Servers > Refresh**) or start a new session.
@@ -117,13 +120,14 @@ Copy `.env.example` to `.env` if you want to override runtime paths, browser exe
 | --- | --- | --- |
 | `AISTUDIO_CHROME_PATH` | `"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"` | Path to the local Google Chrome executable (macOS default shown). |
 | `AISTUDIO_DATA_DIR` | `"./data"` | Override the local data directory for SQLite, tasks, patches, and `browser-profile/` (defaults to `<repo>/data`). |
-| `AISTUDIO_HEADLESS` | `"false"` | Run Chrome headless; `"false"` is recommended for initial auth and reliable AI Studio UI automation. |
+| `AISTUDIO_HEADLESS` | `"false"` | Run Chrome headless; `"false"` is recommended for initial `auth` (`true` / `1` supported once signed in). |
+| `AISTUDIO_BROWSER_IDLE_TIMEOUT_MS` | `"120000"` | Automatically close idle Chrome context after N ms to release the `data/browser-profile/` lock (`0` disables). |
 | `AISTUDIO_LOG_LEVEL` | `"info"` | Pino logging level: `trace \| debug \| info \| warn \| error`. |
 | `AISTUDIO_LOG_PRETTY` | `"0"` | Set to `"1"` for human-readable logs on `stderr` (MCP never logs to `stdout`). |
 
 ### Configuration Files (`config/`)
 
-- **`config/defaults.json`**: Default AI Studio URL (`https://aistudio.google.com/prompts/new_chat`), Chrome executable path, headless flag, timeouts (`navigationTimeoutMs`: `45000`, `actionTimeoutMs`: `15000`, `generationTimeoutMs`: `300000`), `defaultContextBudgetTokens` (`64000`), and initial model/preset/profile/thinking defaults (`selectedPreset`: `"Balanced"`, `selectedSystemProfileId`: `"senior-software-engineer"`, `thinkingLevel`: `"Medium"`).
+- **`config/defaults.json`**: Default AI Studio URL (`https://aistudio.google.com/prompts/new_chat`), Chrome executable path, headless flag, `browserIdleTimeoutMs` (`120000`), timeouts (`navigationTimeoutMs`: `45000`, `actionTimeoutMs`: `15000`, `generationTimeoutMs`: `300000`), `defaultContextBudgetTokens` (`64000`), and initial model/preset/profile/thinking defaults (`selectedPreset`: `"Balanced"`, `selectedSystemProfileId`: `"senior-software-engineer"`, `thinkingLevel`: `"Medium"`).
 - **`config/profiles.json`**:
   - **Built-in System Instruction Profiles**: `senior-software-engineer`, `code-reviewer`, `implementation-engineer`, `architecture-expert`, `debugging-expert`, and `minimal-response` (plus user-created profiles via `aistudio_manage_profiles`).
   - **Built-in Configuration Presets**: `Best Quality` (`High` thinking), `Balanced` (`Medium` thinking), `Fast` (`Low` thinking), and `Custom` (plus user-saved presets via `aistudio_manage_presets`).
@@ -159,7 +163,7 @@ See [docs/MCP_TOOLS.md](docs/MCP_TOOLS.md) for the full reference.
 
 | Category | Tool | Purpose |
 | --- | --- | --- |
-| Discovery & Health | `aistudio_status` | Server health, browser auth state, queue snapshot, active settings, optional `verify_selectors`. |
+| Discovery & Health | `aistudio_status` | Server health, browser auth/headless state, queue snapshot, active settings, optional `close_browser` / `verify_selectors`. |
 | Discovery & Health | `aistudio_list_models` | Discover models from the visible AI Studio UI (`use_cache?`, `include_descriptions?`). |
 | Discovery & Health | `aistudio_discover_settings` | Inspect visible Run Settings (thinking levels, tools, advanced controls) for a model. |
 | Configuration | `aistudio_get_settings` | Retrieve active `RunSettings`, profile IDs, preset summaries, and last discovery timestamp. |
@@ -222,10 +226,10 @@ Run commands via `npm run cli -- <command>` (or `node apps/cli/dist/index.js <co
 | `verify-patch [--repo R] [--script S]` | Run repository tests safely and output a compact verification summary. |
 | `analytics [--days N]` | Show usage telemetry, error rates, artifact disk summary, and estimated quota savings. |
 | `prune [--older-than D] [--keep-recent N] [--apply] \| [--delete <task_id>]` | Preview (`dry-run` default) or delete old task artifacts and SQLite rows (defaults: 14 days, keep 20). |
-| `install [--skip-build]` | Build and register AIStudio Bridge globally in `~/.gemini/config/`. |
+| `install [--skip-build] [--headless\|--headed]` | Build and register AIStudio Bridge globally in `~/.gemini/config/`. |
 | `uninstall` | Remove AIStudio Bridge from `~/.gemini/config/` without touching other servers. |
 | `doctor` | Run environment, Chrome, SQLite, and Antigravity integration checks (also `npm run doctor`). |
-| `e2e [--model M] [--thinking L] [--preset P] [--profile ID] [--max-tokens N] [--media-resolution R] [--search] [--prompt P]` | Run a full end-to-end prompt round trip against Google AI Studio. |
+| `e2e [--model M] [--thinking L] [--preset P] [--profile ID] [--max-tokens N] [--media-resolution R] [--search] [--headless\|--headed] [--prompt P]` | Run a full end-to-end prompt round trip against Google AI Studio. |
 
 ## Security & Safety Model
 
@@ -270,7 +274,7 @@ npx tsx tests/integration/live-aistudio.manual.ts
 
 - **`AUTH_REQUIRED` (`login_required`)**: Your dedicated Chrome profile is not signed in to Google AI Studio. Run `npm run cli -- auth` and complete sign-in manually in the open Chrome window.
 - **`CHALLENGE_REQUIRED` (`challenge_required`)**: Google presented a 2FA prompt or CAPTCHA/anti-bot check. Complete verification manually in the visible AIStudio Bridge Chrome window; automation intentionally pauses rather than bypassing security gates.
-- **`BROWSER_NOT_AVAILABLE` or Chrome profile lock**: Another AIStudio Bridge CLI or MCP server process (or leftover Chrome instance) may be using `data/browser-profile/`. Close other sessions using the profile and check `npm run doctor` or `npm run cli -- status --browser`.
+- **`BROWSER_NOT_AVAILABLE` or Chrome profile lock**: Another AIStudio Bridge CLI or MCP server process (or leftover Chrome instance) may be using `data/browser-profile/`. The MCP server automatically closes Chrome on `stdin` disconnect and after `browserIdleTimeoutMs` (default 2 minutes) of inactivity; if another window is actively running a task, wait for it to finish or call `aistudio_status` with `close_browser: true` from that session, then check `npm run doctor` or `npm run cli -- status --browser`.
 - **Chrome executable not found**: Set `AISTUDIO_CHROME_PATH` in `.env` (or `chromeExecutablePath` in `config/defaults.json`) to your Google Chrome binary (macOS default: `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`).
 - **`SELECTOR_DRIFT` / `SETTING_UNAVAILABLE`**: Google AI Studio's UI may have changed, or the active model does not expose a requested Run Setting (for example, `temperature`). Run `npm run cli -- verify-selectors`, `npm run cli -- inspect-dom`, or `npm run cli -- discover-settings` to inspect live UI landmarks and supported controls.
 

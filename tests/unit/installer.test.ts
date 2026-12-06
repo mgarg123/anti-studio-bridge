@@ -78,4 +78,23 @@ describe('global Antigravity installer and doctor', () => {
     expect(fs.existsSync(path.join(otherSkillDir, 'SKILL.md'))).toBe(true);
     expect(fs.existsSync(installed.skillDestPath)).toBe(false);
   });
+
+  it('writes AISTUDIO_HEADLESS when headless option is explicitly configured', () => {
+    const tmpGeminiDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aistudio-gemini-headless-'));
+    dirs.push(tmpGeminiDir);
+
+    const paths = resolveAiStudioPaths(process.cwd());
+    installAiStudioBridge({
+      paths,
+      geminiConfigDir: tmpGeminiDir,
+      skipBuild: true,
+      headless: true,
+    });
+
+    const cfgPath = path.join(tmpGeminiDir, 'mcp_config.json');
+    const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as {
+      mcpServers: Record<string, { env?: Record<string, string> }>;
+    };
+    expect(parsed.mcpServers['aistudio-bridge']?.env?.['AISTUDIO_HEADLESS']).toBe('true');
+  });
 });

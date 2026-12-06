@@ -15,6 +15,8 @@ export interface BrowserSessionOptions {
   profileDir: string;
   chromeExecutablePath?: string;
   headless?: boolean;
+  idleTimeoutMs?: number;
+  lockWaitTimeoutMs?: number;
   navigationTimeoutMs?: number;
   actionTimeoutMs?: number;
 }
@@ -38,11 +40,20 @@ export class BrowserSessionManager {
   private context: BrowserContext | null = null;
   private page: Page | null = null;
   private resolvedChromePath: string | null = null;
+  private activeHeadless: boolean | null = null;
 
   constructor(private readonly options: BrowserSessionOptions) {}
 
   public isLaunched(): boolean {
     return this.context !== null;
+  }
+
+  public isHeadless(): boolean {
+    return this.activeHeadless ?? (this.options.headless ?? false);
+  }
+
+  public getIdleTimeoutMs(): number {
+    return this.options.idleTimeoutMs ?? 120_000;
   }
 
   public getProfileDir(): string {
@@ -53,13 +64,22 @@ export class BrowserSessionManager {
     return this.resolvedChromePath ?? resolveChromeExecutable(this.options.chromeExecutablePath);
   }
 
-  public async getPage(): Promise<Page> {
+  public async getPage(headlessOverride?: boolean): Promise<Page> {
+    const desiredHeadless = headlessOverride ?? (this.options.headless ?? false);
+    if (this.context && this.activeHeadless !== null && this.activeHeadless !== desiredHeadless) {
+      logger.info(
+        { previousHeadless: this.activeHeadless, desiredHeadless },
+        'Relaunching browser context to switch headless mode',
+      );
+      await this.close();
+    }
+
     if (this.page && !this.page.isClosed()) {
       return this.page;
     }
 
     if (!this.context) {
-      await this.launch();
+      await this.launch(headlessOverride);
     }
 
     const ctx = this.context;
@@ -76,17 +96,23 @@ export class BrowserSessionManager {
     return this.page;
   }
 
-  public async launch(): Promise<BrowserContext> {
+  public async launch(headlessOverride?: boolean): Promise<BrowserContext> {
+    const headless = headlessOverride ?? (this.options.headless ?? false);
     if (this.context) {
-      return this.context;
+      if (this.activeHeadless === headless) {
+        return this.context;
+      }
+      await this.close();
     }
 
     ensureDirExists(this.options.profileDir);
-    assertProfileNotLockedByLiveProcess(this.options.profileDir);
+    await waitForProfileLockRelease(
+      this.options.profileDir,
+      this.options.lockWaitTimeoutMs ?? 3_000,
+    );
     const chromePath = resolveChromeExecutable(this.options.chromeExecutablePath);
     this.resolvedChromePath = chromePath;
 
-    const headless = this.options.headless ?? false;
     logger.info(
       {
         profileDir: this.options.profileDir,
@@ -106,13 +132,16 @@ export class BrowserSessionManager {
           '--disable-blink-features=AutomationControlled',
           '--no-first-run',
           '--no-default-browser-check',
+          '--window-size=1440,900',
         ],
       });
+      this.activeHeadless = headless;
 
       this.context.on('close', () => {
         logger.info('Persistent browser context closed');
         this.context = null;
         this.page = null;
+        this.activeHeadless = null;
       });
 
       const pages = this.context.pages();
@@ -120,6 +149,7 @@ export class BrowserSessionManager {
       this.configurePageTimeouts(this.page);
       return this.context;
     } catch (err) {
+      this.activeHeadless = null;
       const msg = err instanceof Error ? err.message : String(err);
       const isProfileLocked =
         msg.includes('ProcessSingleton') ||
@@ -149,6 +179,7 @@ export class BrowserSessionManager {
       } finally {
         this.context = null;
         this.page = null;
+        this.activeHeadless = null;
       }
     }
   }
@@ -156,6 +187,24 @@ export class BrowserSessionManager {
   private configurePageTimeouts(page: Page): void {
     page.setDefaultNavigationTimeout(this.options.navigationTimeoutMs ?? 45_000);
     page.setDefaultTimeout(this.options.actionTimeoutMs ?? 15_000);
+  }
+}
+
+async function waitForProfileLockRelease(
+  profileDir: string,
+  waitTimeoutMs: number,
+): Promise<void> {
+  const deadline = Date.now() + Math.max(0, waitTimeoutMs);
+  while (true) {
+    try {
+      assertProfileNotLockedByLiveProcess(profileDir);
+      return;
+    } catch (err) {
+      if (Date.now() >= deadline) {
+        throw err;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
   }
 }
 

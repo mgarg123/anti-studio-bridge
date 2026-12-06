@@ -296,4 +296,37 @@ describe('task-engine', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('parses AISTUDIO_HEADLESS and AISTUDIO_BROWSER_IDLE_TIMEOUT_MS environment overrides', () => {
+    const repoRoot = path.resolve(process.cwd());
+    const { tmpDir, paths } = createTempPaths(repoRoot);
+    const taskStore = new TaskStore(paths.databasePath);
+    const prevHeadless = process.env['AISTUDIO_HEADLESS'];
+    const prevIdle = process.env['AISTUDIO_BROWSER_IDLE_TIMEOUT_MS'];
+
+    try {
+      process.env['AISTUDIO_HEADLESS'] = '1';
+      process.env['AISTUDIO_BROWSER_IDLE_TIMEOUT_MS'] = '45000';
+      const settings = new SettingsStore(paths, taskStore);
+      const defaults = settings.getDefaults();
+      expect(defaults.headless).toBe(true);
+      expect(defaults.browserIdleTimeoutMs).toBe(45_000);
+
+      process.env['AISTUDIO_HEADLESS'] = 'false';
+      expect(settings.getDefaults().headless).toBe(false);
+    } finally {
+      if (prevHeadless === undefined) {
+        delete process.env['AISTUDIO_HEADLESS'];
+      } else {
+        process.env['AISTUDIO_HEADLESS'] = prevHeadless;
+      }
+      if (prevIdle === undefined) {
+        delete process.env['AISTUDIO_BROWSER_IDLE_TIMEOUT_MS'];
+      } else {
+        process.env['AISTUDIO_BROWSER_IDLE_TIMEOUT_MS'] = prevIdle;
+      }
+      taskStore.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

@@ -14,6 +14,7 @@ export interface GlobalInstallOptions {
   geminiConfigDir?: string;
   nodeExecutable?: string;
   skipBuild?: boolean;
+  headless?: boolean;
 }
 
 export interface GlobalInstallResult {
@@ -133,6 +134,9 @@ export function installAiStudioBridge(options: GlobalInstallOptions): GlobalInst
         env: {
           AISTUDIO_BRIDGE_HOME: paths.rootDir,
           AISTUDIO_DATA_DIR: paths.dataDir,
+          ...(options.headless !== undefined
+            ? { AISTUDIO_HEADLESS: options.headless ? 'true' : 'false' }
+            : {}),
         },
       },
     },

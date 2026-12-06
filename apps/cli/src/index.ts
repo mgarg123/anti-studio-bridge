@@ -34,12 +34,18 @@ async function main(): Promise<void> {
   const settingsStore = new SettingsStore(paths, taskStore);
   const taskManager = new TaskManager(taskStore, artifactStore, settingsStore, paths.configDir);
   const defaults = settingsStore.getDefaults();
+  const effectiveHeadless = args.includes('--headless')
+    ? true
+    : args.includes('--headed')
+      ? false
+      : defaults.headless;
 
   const client = new AiStudioClient(
     {
       profileDir: paths.browserProfileDir,
       chromeExecutablePath: defaults.chromeExecutablePath,
-      headless: defaults.headless,
+      headless: effectiveHeadless,
+      idleTimeoutMs: defaults.browserIdleTimeoutMs ?? 120_000,
       navigationTimeoutMs: defaults.navigationTimeoutMs,
       actionTimeoutMs: defaults.actionTimeoutMs,
     },
@@ -62,7 +68,7 @@ async function main(): Promise<void> {
       case 'auth': {
         console.log(`Opening persistent Chrome profile at: ${paths.browserProfileDir}`);
         console.log(`Navigating to: ${defaults.aiStudioUrl}`);
-        const status = await client.launchForAuth();
+        const status = await client.launchForAuth({ forceHeaded: true });
         if (status.authState === 'authenticated') {
           console.log('Already authenticated to Google AI Studio.');
           console.log(`Selected model: ${status.selectedModel ?? '(unknown)'}`);
@@ -122,7 +128,7 @@ async function main(): Promise<void> {
         const session = new BrowserSessionManager({
           profileDir: paths.browserProfileDir,
           chromeExecutablePath: defaults.chromeExecutablePath,
-          headless: defaults.headless,
+          headless: effectiveHeadless,
         });
         try {
           const page = await session.getPage();
@@ -322,9 +328,15 @@ async function main(): Promise<void> {
       }
 
       case 'install': {
+        const headlessFlag = args.includes('--headless')
+          ? true
+          : args.includes('--headed')
+            ? false
+            : undefined;
         const res = installAiStudioBridge({
           paths,
           skipBuild: args.includes('--skip-build'),
+          ...(headlessFlag !== undefined ? { headless: headlessFlag } : {}),
         });
         console.log(JSON.stringify(res, null, 2));
         console.log('\nNext step: Refresh MCP servers in Antigravity (Additional Options (...) > MCP Servers > Refresh, or restart Antigravity).');
@@ -451,10 +463,11 @@ Commands:
   apply-patch <task_id> --approve
                                 Apply a validated patch with backup creation
   rollback-patch <task_id>      Rollback an applied patch using its saved backup
-  install [--skip-build]        Build and register AIStudio Bridge globally in ~/.gemini/config/
+  install [--skip-build] [--headless|--headed]
+                                Build and register AIStudio Bridge globally in ~/.gemini/config/
   uninstall                     Remove AIStudio Bridge from ~/.gemini/config/ without touching other servers
   doctor                        Run environment, Chrome, SQLite, and Antigravity integration checks
-  e2e [--model M] [--thinking L] [--preset P] [--profile ID] [--max-tokens N] [--media-resolution R] [--search] [--prompt P]
+  e2e [--model M] [--thinking L] [--preset P] [--profile ID] [--max-tokens N] [--media-resolution R] [--search] [--headless|--headed] [--prompt P]
                                 Run a full end-to-end prompt round trip against Google AI Studio
 `);
       }
