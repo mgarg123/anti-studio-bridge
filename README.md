@@ -124,7 +124,7 @@ Copy `.env.example` to `.env` if you want to override runtime paths, browser exe
 
 ### Configuration Files (`config/`)
 
-- **`config/defaults.json`**: Default AI Studio URL (`https://aistudio.google.com/prompts/new_chat`), Chrome executable path, headless flag, `browserIdleTimeoutMs` (`120000`), timeouts (`navigationTimeoutMs`: `45000`, `actionTimeoutMs`: `15000`, `generationTimeoutMs`: `300000`), `defaultContextBudgetTokens` (`64000`), and initial model/preset/profile/thinking defaults (`selectedModel`: `"Gemini 4 Neon"`, `selectedPreset`: `"Balanced"`, `selectedSystemProfileId`: `"senior-software-engineer"`, `thinkingLevel`: `"Medium"`).
+- **`config/defaults.json`**: Default AI Studio URL (`https://aistudio.google.com/prompts/new_chat`), Chrome executable path, headless flag, `browserIdleTimeoutMs` (`600000`), timeouts (`navigationTimeoutMs`: `45000`, `actionTimeoutMs`: `15000`, `generationTimeoutMs`: `600000`), `defaultContextBudgetTokens` (`64000`), and initial model/preset/profile/thinking defaults (`selectedModel`: `"Gemini 4 Neon"`, `selectedPreset`: `"Best Quality"`, `selectedSystemProfileId`: `"senior-software-engineer"`, `thinkingLevel`: `"High"`).
 - **`config/profiles.json`**:
   - **Built-in System Instruction Profiles**: `senior-software-engineer`, `code-reviewer`, `implementation-engineer`, `architecture-expert`, `debugging-expert`, and `minimal-response` (plus user-created profiles via `anti_studio_manage_profiles`).
   - **Built-in Configuration Presets**: `Best Quality` (`High` thinking), `Balanced` (`Medium` thinking), `Fast` (`Low` thinking), and `Custom` (plus user-saved presets via `anti_studio_manage_presets`).
@@ -142,7 +142,7 @@ Anti-Studio Bridge ships with an Antigravity delegation skill at [`.agents/skill
    - Call `anti_studio_prepare_task` with `repository_root`, `task_type`, `task_description`, optional `auto_route: true` (automatic preset/profile/budget selection), optional `strict_included_only: true` (skip padding extra repo files beyond `included_files`), and optional `previous_task_id` (skips unchanged files in follow-ups).
    - Optionally inspect the selected manifest and summary before submission with `anti_studio_inspect_context`.
 3. **Submit & await**:
-   - Call `anti_studio_submit_task` with `task_id`. Use `wait_for_completion: false` + `anti_studio_await_task` (exits immediately when done) for long `High` thinking tasks, `continue_session: true` to reuse the active AI Studio thread, or `anti_studio_cancel_task` to abort.
+   - Call `anti_studio_submit_task` with `task_id`. Use `wait_for_completion: false` + `anti_studio_await_task` (exits immediately when done) for long `High` thinking tasks, `continue_session` (defaults to `true` when `previous_task_id` or `chat_url` is set) to resume the exact AI Studio thread, or `anti_studio_cancel_task` to abort.
 4. **Retrieve compact results**:
    - Call `anti_studio_get_result` with `mode: "compact"` (default, returns summary + changed files + patch validation status) to avoid bloating Antigravity context, or `mode: "full"` / resource `anti-studio://tasks/{taskId}/response` when full output is needed.
 5. **Preview patch & obtain explicit user approval**:
@@ -171,7 +171,7 @@ See [docs/MCP_TOOLS.md](docs/MCP_TOOLS.md) for the full reference.
 | Planning & Context | `anti_studio_plan_task` | Split oversized multi-module tasks into budget-bounded sequential sub-tasks. |
 | Planning & Context | `anti_studio_prepare_task` | Scan repo deterministically, bundle context under budget, and return compact manifest + `task_id`. |
 | Planning & Context | `anti_studio_inspect_context` | Inspect `context-manifest.json`, `context-summary.md`, and optional prompt preview. |
-| Execution | `anti_studio_submit_task` | Queue and run a prepared task (`wait_for_completion?`, `priority?`, `continue_session?`, `timeout_ms?`, `force_resubmit?`). |
+| Execution | `anti_studio_submit_task` | Queue and run a prepared task (`wait_for_completion?`, `priority?`, `continue_session?`, `chat_url?`, `timeout_ms?`, `force_resubmit?`). |
 | Execution | `anti_studio_await_task` | Long-poll up to `timeout_ms` (default 45s), returning immediately on completion with the compact result. |
 | Execution | `anti_studio_cancel_task` | Cancel a queued or active task (clicks Stop in AI Studio if generating). |
 | Execution | `anti_studio_get_task_status` | Poll SQLite task lifecycle state. |
@@ -272,7 +272,7 @@ npx tsx tests/integration/live-aistudio.manual.ts
 
 - **`AUTH_REQUIRED` (`login_required`)**: Your dedicated Chrome profile is not signed in to Google AI Studio. Run `npm run cli -- auth` and complete sign-in manually in the open Chrome window.
 - **`CHALLENGE_REQUIRED` (`challenge_required`)**: Google presented a 2FA prompt or CAPTCHA/anti-bot check. Complete verification manually in the visible Anti-Studio Bridge Chrome window; automation intentionally pauses rather than bypassing security gates.
-- **`BROWSER_NOT_AVAILABLE` or Chrome profile lock**: Another Anti-Studio Bridge CLI or MCP server process (or leftover Chrome instance) may be using `data/browser-profile/`. The MCP server automatically closes Chrome on `stdin` disconnect and after `browserIdleTimeoutMs` (default 2 minutes) of inactivity; if another window is actively running a task, wait for it to finish or call `anti_studio_status` with `close_browser: true` from that session, then check `npm run doctor` or `npm run cli -- status --browser`.
+- **`BROWSER_NOT_AVAILABLE` or Chrome profile lock**: Another Anti-Studio Bridge CLI or MCP server process (or leftover Chrome instance) may be using `data/browser-profile/`. The MCP server automatically closes Chrome on `stdin` disconnect and after `browserIdleTimeoutMs` (default 10 minutes) of inactivity; if another window is actively running a task, wait for it to finish or call `anti_studio_status` with `close_browser: true` from that session, then check `npm run doctor` or `npm run cli -- status --browser`.
 - **Chrome executable not found**: Set `ANTI_STUDIO_CHROME_PATH` in `.env` (or `chromeExecutablePath` in `config/defaults.json`) to your Google Chrome binary (macOS default: `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`).
 - **`SELECTOR_DRIFT` / `SETTING_UNAVAILABLE`**: Google AI Studio's UI may have changed, or the active model does not expose a requested Run Setting (for example, `temperature`). Run `npm run cli -- verify-selectors`, `npm run cli -- inspect-dom`, or `npm run cli -- discover-settings` to inspect live UI landmarks and supported controls.
 
