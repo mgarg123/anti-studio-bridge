@@ -246,6 +246,20 @@ export const AI_STUDIO_SELECTORS = {
     'button[data-test-manual-save]',
     'button[role="menuitem"][aria-label="Save prompt"]',
   ],
+  savePromptDialogInputCandidates: [
+    'mat-dialog-container input[type="text"]',
+    'mat-dialog-container input',
+    '.cdk-overlay-container [role="dialog"] input[type="text"]',
+    '.cdk-overlay-container [role="dialog"] input',
+    '[role="dialog"] input[type="text"]',
+  ],
+  savePromptDialogConfirmCandidates: [
+    'mat-dialog-container button:has-text("Save")',
+    '.cdk-overlay-container [role="dialog"] button:has-text("Save")',
+    '[role="dialog"] button:has-text("Save")',
+    'mat-dialog-container button[type="submit"]',
+    '.cdk-overlay-container [role="dialog"] button[type="submit"]',
+  ],
 } as const;
 
 export async function findFirstVisibleLocator(

@@ -476,7 +476,7 @@ export class AiStudioClient implements AiStudioBrowserClient {
 
     let finalUrl = page.url();
     if (!isResumableAiStudioChatUrl(finalUrl)) {
-      finalUrl = await this.tryAutoSavePromptUrl(page);
+      finalUrl = await this.tryAutoSavePromptUrl(page, `anti-studio-${request.taskId}`);
     }
     const chatUrl = isResumableAiStudioChatUrl(finalUrl) ? finalUrl : null;
 
@@ -501,7 +501,7 @@ export class AiStudioClient implements AiStudioBrowserClient {
     };
   }
 
-  private async tryAutoSavePromptUrl(page: Page): Promise<string> {
+  private async tryAutoSavePromptUrl(page: Page, fallbackTitle?: string): Promise<string> {
     try {
       const driveNudge = await findFirstVisibleLocator(
         page,
@@ -539,8 +539,38 @@ export class AiStudioClient implements AiStudioBrowserClient {
       }
 
       await saveItem.click();
+
+      // Clicking "Save prompt" typically opens a Save confirmation modal in AI Studio
+      const confirmBtn = await findFirstVisibleLocator(
+        page,
+        AI_STUDIO_SELECTORS.savePromptDialogConfirmCandidates,
+        1500,
+      );
+      if (confirmBtn) {
+        if (fallbackTitle) {
+          const titleInput = await findFirstVisibleLocator(
+            page,
+            AI_STUDIO_SELECTORS.savePromptDialogInputCandidates,
+            500,
+          );
+          if (titleInput) {
+            const currentVal = await titleInput.inputValue().catch(() => '');
+            if (!currentVal.trim()) {
+              await titleInput.fill(fallbackTitle).catch(() => undefined);
+            }
+          }
+        }
+        const confirmDisabled = await confirmBtn.isDisabled().catch(() => false);
+        if (!confirmDisabled) {
+          await confirmBtn.click();
+        } else {
+          await page.keyboard.press('Escape').catch(() => undefined);
+          return page.url();
+        }
+      }
+
       await page
-        .waitForURL(/\/prompts\/(?!new_chat)/, { timeout: 4000 })
+        .waitForURL(/\/prompts\/(?!new_chat)/, { timeout: 5000 })
         .catch(() => undefined);
       return page.url();
     } catch (err) {
