@@ -12,7 +12,7 @@ import {
   createLogger,
 } from '@anti-studio-bridge/shared';
 import { ResponseExtractor } from '../extraction/response-extractor.js';
-import { AiStudioNavigator } from '../navigation/navigator.js';
+import { AiStudioNavigator, isResumableAiStudioChatUrl } from '../navigation/navigator.js';
 import { BrowserSessionManager, type BrowserSessionOptions } from '../session/profile-manager.js';
 import { AiStudioSettingsManager } from '../settings/settings-manager.js';
 import { PromptSubmitter } from '../submission/prompt-submitter.js';
@@ -40,6 +40,8 @@ export interface ExecutePromptRequest {
   advanced?: AdvancedRunSettings;
   timeoutMs?: number;
   newChat?: boolean;
+  targetChatUrl?: string | null;
+  threadKey?: string | null;
   signal?: AbortSignal;
 }
 
@@ -408,7 +410,11 @@ export class AiStudioClient implements AiStudioBrowserClient {
       `executePrompt:${request.taskId}`,
       async () => {
         const startedAt = Date.now();
-        const page = await this.ensurePlaygroundWithRecovery(request.newChat ?? true);
+        const page = await this.ensurePlaygroundWithRecovery(
+          request.newChat ?? true,
+          request.targetChatUrl,
+          request.threadKey,
+        );
         return this.executeOnPage(page, request, startedAt, onGenerationStarted, onPhaseChange);
       },
       request.signal,
@@ -468,9 +474,15 @@ export class AiStudioClient implements AiStudioBrowserClient {
           : tokensAfter
         : null;
 
+    let finalUrl = page.url();
+    if (!isResumableAiStudioChatUrl(finalUrl)) {
+      finalUrl = await this.tryAutoSavePromptUrl(page);
+    }
+    const chatUrl = isResumableAiStudioChatUrl(finalUrl) ? finalUrl : null;
+
     const durationMs = Date.now() - startedAt;
     logger.info(
-      { taskId: request.taskId, selectedModel, durationMs, actualTokens: tokensAfter, tokenDelta },
+      { taskId: request.taskId, selectedModel, durationMs, actualTokens: tokensAfter, tokenDelta, chatUrl },
       'Completed AI Studio execution round trip',
     );
 
@@ -485,24 +497,82 @@ export class AiStudioClient implements AiStudioBrowserClient {
       extractedAt: new Date().toISOString(),
       actualTokens: tokensAfter,
       tokenDelta,
+      chatUrl,
     };
+  }
+
+  private async tryAutoSavePromptUrl(page: Page): Promise<string> {
+    try {
+      const driveNudge = await findFirstVisibleLocator(
+        page,
+        AI_STUDIO_SELECTORS.driveNudgeCandidates,
+        400,
+      );
+      if (driveNudge) {
+        return page.url();
+      }
+
+      const moreBtn = await findFirstVisibleLocator(
+        page,
+        AI_STUDIO_SELECTORS.viewMoreActionsCandidates,
+        800,
+      );
+      if (!moreBtn) {
+        return page.url();
+      }
+      await moreBtn.click();
+
+      const saveItem = await findFirstVisibleLocator(
+        page,
+        AI_STUDIO_SELECTORS.savePromptMenuItemCandidates,
+        1000,
+      );
+      if (!saveItem) {
+        await page.keyboard.press('Escape').catch(() => undefined);
+        return page.url();
+      }
+
+      const disabled = await saveItem.isDisabled().catch(() => false);
+      if (disabled) {
+        await page.keyboard.press('Escape').catch(() => undefined);
+        return page.url();
+      }
+
+      await saveItem.click();
+      await page
+        .waitForURL(/\/prompts\/(?!new_chat)/, { timeout: 4000 })
+        .catch(() => undefined);
+      return page.url();
+    } catch (err) {
+      logger.debug({ err }, 'Auto-save prompt URL attempt did not redirect; continuing');
+      await page.keyboard.press('Escape').catch(() => undefined);
+      return page.url();
+    }
   }
 
   /**
    * Attempts pre-submission recovery once if the persistent browser context crashed or closed.
    */
-  private async ensurePlaygroundWithRecovery(forceNewChat: boolean): Promise<Page> {
+  private async ensurePlaygroundWithRecovery(
+    forceNewChat: boolean,
+    targetChatUrl?: string | null,
+    threadKey?: string | null,
+  ): Promise<Page> {
     this.suppressIdleClose = false;
     try {
-      const page = await this.session.getPage();
-      await this.navigator.ensurePlayground(page, forceNewChat);
+      const page = threadKey
+        ? await this.session.getPageForThread(threadKey)
+        : await this.session.getPage();
+      await this.navigator.ensurePlayground(page, forceNewChat, targetChatUrl);
       return page;
     } catch (err) {
       if (isRecoverableBrowserCrash(err)) {
         logger.warn({ err }, 'Browser context closed unexpectedly; attempting single recovery launch');
         await this.session.close().catch(() => undefined);
-        const page = await this.session.getPage();
-        await this.navigator.ensurePlayground(page, forceNewChat);
+        const page = threadKey
+          ? await this.session.getPageForThread(threadKey)
+          : await this.session.getPage();
+        await this.navigator.ensurePlayground(page, forceNewChat, targetChatUrl);
         return page;
       }
       throw err;

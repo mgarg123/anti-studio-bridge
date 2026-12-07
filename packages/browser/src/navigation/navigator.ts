@@ -21,14 +21,46 @@ export interface NavigationStatus {
   diagnosticMessage?: string;
 }
 
+export function isResumableAiStudioChatUrl(url: string | null | undefined): url is string {
+  if (!url) {
+    return false;
+  }
+  try {
+    const parsed = new URL(url);
+    return (
+      parsed.origin === 'https://aistudio.google.com' &&
+      parsed.pathname.startsWith('/prompts/') &&
+      !parsed.pathname.startsWith('/prompts/new_chat')
+    );
+  } catch {
+    return false;
+  }
+}
+
 export class AiStudioNavigator {
   constructor(private readonly playgroundUrl: string = AI_STUDIO_PLAYGROUND_URL) {}
 
-  public async ensurePlayground(page: Page, forceNewChat = false): Promise<NavigationStatus> {
+  public async ensurePlayground(
+    page: Page,
+    forceNewChat = false,
+    targetChatUrl?: string | null,
+  ): Promise<NavigationStatus> {
     const currentUrl = page.url();
     const onAiStudio = currentUrl.startsWith('https://aistudio.google.com');
 
-    if (!onAiStudio || forceNewChat) {
+    if (forceNewChat) {
+      logger.info({ url: this.playgroundUrl }, 'Navigating to new Google AI Studio chat');
+      await page.goto(this.playgroundUrl, { waitUntil: 'domcontentloaded' });
+      await page.waitForTimeout(1500);
+    } else if (isResumableAiStudioChatUrl(targetChatUrl)) {
+      const targetPath = new URL(targetChatUrl).pathname;
+      const alreadyOnTarget = onAiStudio && currentUrl.includes(targetPath);
+      if (!alreadyOnTarget) {
+        logger.info({ url: targetChatUrl }, 'Resuming existing Google AI Studio chat thread');
+        await page.goto(targetChatUrl, { waitUntil: 'domcontentloaded' });
+        await page.waitForTimeout(1500);
+      }
+    } else if (!onAiStudio) {
       logger.info({ url: this.playgroundUrl }, 'Navigating to Google AI Studio');
       await page.goto(this.playgroundUrl, { waitUntil: 'domcontentloaded' });
       // Wait briefly for SPA hydration or auth redirect

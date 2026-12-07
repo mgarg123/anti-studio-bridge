@@ -28,6 +28,8 @@ interface TaskRow {
   attachments_json: string | null;
   result_path: string | null;
   patch_path: string | null;
+  previous_task_id: string | null;
+  chat_url: string | null;
   submission_hash: string | null;
   error_json: string | null;
   created_at: string;
@@ -50,6 +52,8 @@ export interface CreateTaskInput {
   contextManifestPath: string | null;
   contextSummaryPath: string | null;
   attachments?: string[];
+  previousTaskId?: string | null;
+  chatUrl?: string | null;
   submissionHash: string | null;
 }
 
@@ -143,6 +147,8 @@ export class TaskStore {
         attachments_json TEXT,
         result_path TEXT,
         patch_path TEXT,
+        previous_task_id TEXT,
+        chat_url TEXT,
         submission_hash TEXT,
         error_json TEXT,
         created_at TEXT NOT NULL,
@@ -209,6 +215,12 @@ export class TaskStore {
     const existing = new Set(columns.map((c) => c.name));
     if (!existing.has('attachments_json')) {
       this.db.exec('ALTER TABLE tasks ADD COLUMN attachments_json TEXT');
+    }
+    if (!existing.has('previous_task_id')) {
+      this.db.exec('ALTER TABLE tasks ADD COLUMN previous_task_id TEXT');
+    }
+    if (!existing.has('chat_url')) {
+      this.db.exec('ALTER TABLE tasks ADD COLUMN chat_url TEXT');
     }
   }
 
@@ -285,12 +297,12 @@ export class TaskStore {
         id, task_type, title, description, repository_root, status,
         selected_model, thinking_level, preset_name, system_profile_id,
         prompt_path, context_manifest_path, context_summary_path,
-        attachments_json, submission_hash, created_at, updated_at
+        attachments_json, previous_task_id, chat_url, submission_hash, created_at, updated_at
       ) VALUES (
         @id, @taskType, @title, @description, @repositoryRoot, @status,
         @selectedModel, @thinkingLevel, @presetName, @systemProfileId,
         @promptPath, @contextManifestPath, @contextSummaryPath,
-        @attachmentsJson, @submissionHash, @now, @now
+        @attachmentsJson, @previousTaskId, @chatUrl, @submissionHash, @now, @now
       )
     `);
     const insertEvent = this.db.prepare(`
@@ -313,6 +325,8 @@ export class TaskStore {
         contextManifestPath: input.contextManifestPath ?? null,
         contextSummaryPath: input.contextSummaryPath ?? null,
         attachmentsJson: JSON.stringify(input.attachments ?? []),
+        previousTaskId: input.previousTaskId ?? null,
+        chatUrl: input.chatUrl ?? null,
         submissionHash: input.submissionHash ?? null,
         status: initialStatus,
         now,
@@ -370,6 +384,7 @@ export class TaskStore {
       thinkingLevel?: ThinkingLevel | null;
       resultPath?: string | null;
       patchPath?: string | null;
+      chatUrl?: string | null;
       error?: TaskError | null;
     },
   ): TaskRecord {
@@ -401,6 +416,7 @@ export class TaskStore {
             thinking_level = @thinkingLevel,
             result_path = @resultPath,
             patch_path = @patchPath,
+            chat_url = @chatUrl,
             error_json = @errorJson,
             submitted_at = @submittedAt,
             completed_at = @completedAt,
@@ -422,6 +438,7 @@ export class TaskStore {
             options?.resultPath !== undefined ? options.resultPath : current.resultPath,
           patchPath:
             options?.patchPath !== undefined ? options.patchPath : current.patchPath,
+          chatUrl: options?.chatUrl !== undefined ? options.chatUrl : current.chatUrl,
           errorJson:
             options?.error !== undefined
               ? options.error
@@ -619,6 +636,8 @@ export class TaskStore {
       attachments: parseAttachmentsJson(row.attachments_json),
       resultPath: row.result_path,
       patchPath: row.patch_path,
+      previousTaskId: row.previous_task_id ?? null,
+      chatUrl: row.chat_url ?? null,
       submissionHash: row.submission_hash,
       error: row.error_json ? (JSON.parse(row.error_json) as TaskError) : null,
       createdAt: row.created_at,

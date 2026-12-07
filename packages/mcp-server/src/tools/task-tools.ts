@@ -130,6 +130,8 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
         return jsonTextResult({
           task_id: prepared.task.id,
           status: prepared.task.status,
+          ...(prepared.task.previousTaskId ? { previousTaskId: prepared.task.previousTaskId } : {}),
+          ...(prepared.task.chatUrl ? { chatUrl: prepared.task.chatUrl } : {}),
           estimatedTokens: prepared.manifest.estimatedTokens,
           budgetTokens: prepared.manifest.budgetTokens,
           tokenCountNote: prepared.manifest.tokenCountNote,
@@ -209,6 +211,15 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
         const requestedModel = task.selectedModel ?? settings.selectedModel ?? defaults.selectedModel;
         const thinkingLevel = task.thinkingLevel ?? settings.thinkingLevel;
         const timeoutMs = input.timeout_ms ?? defaults.generationTimeoutMs;
+        const targetChatUrl =
+          input.chat_url ??
+          task.chatUrl ??
+          (task.previousTaskId ? (ctx.taskStore.getTask(task.previousTaskId)?.chatUrl ?? null) : null);
+        const shouldContinue =
+          input.continue_session !== undefined
+            ? input.continue_session
+            : Boolean(targetChatUrl || task.previousTaskId);
+        const threadKey = resolveRootThreadKey(ctx.taskStore, task);
 
         const progressToken = toolCtx?.mcpReq?._meta?.progressToken;
         const sendProgress = (progress: number, total: number, message: string): void => {
@@ -243,7 +254,9 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
                   tools: settings.tools,
                   advanced: settings.advanced,
                   timeoutMs,
-                  newChat: !input.continue_session,
+                  newChat: !shouldContinue,
+                  ...(shouldContinue && targetChatUrl ? { targetChatUrl } : {}),
+                  threadKey,
                   signal,
                 },
                 (activeModel) => {
@@ -559,4 +572,23 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
       }
     },
   );
+}
+
+function resolveRootThreadKey(
+  taskStore: AiStudioRuntimeContext['taskStore'],
+  task: { id: string; previousTaskId: string | null },
+): string {
+  const seen = new Set<string>([task.id]);
+  let currentId = task.id;
+  let prevId = task.previousTaskId;
+  while (prevId && !seen.has(prevId)) {
+    seen.add(prevId);
+    const parent = taskStore.getTask(prevId);
+    if (!parent) {
+      return prevId;
+    }
+    currentId = parent.id;
+    prevId = parent.previousTaskId;
+  }
+  return currentId;
 }

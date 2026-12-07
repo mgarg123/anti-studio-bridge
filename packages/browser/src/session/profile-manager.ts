@@ -65,6 +65,7 @@ export class BrowserSessionManager {
   private cdpBrowser: Browser | null = null;
   private context: BrowserContext | null = null;
   private page: Page | null = null;
+  private readonly threadPages = new Map<string, Page>();
   private resolvedChromePath: string | null = null;
   private activeHeadless: boolean | null = null;
 
@@ -121,6 +122,28 @@ export class BrowserSessionManager {
     this.page = existingPages[0] ?? (await ctx.newPage());
     this.configurePageTimeouts(this.page);
     return this.page;
+  }
+
+  public async getPageForThread(threadKey: string): Promise<Page> {
+    const existing = this.threadPages.get(threadKey);
+    if (existing && !existing.isClosed()) {
+      return existing;
+    }
+
+    const basePage = await this.getPage();
+    if (this.threadPages.size === 0) {
+      this.threadPages.set(threadKey, basePage);
+      return basePage;
+    }
+
+    const ctx = this.context;
+    if (!ctx) {
+      return basePage;
+    }
+    const tab = await ctx.newPage();
+    this.configurePageTimeouts(tab);
+    this.threadPages.set(threadKey, tab);
+    return tab;
   }
 
   public async launch(overrides?: boolean | BrowserLaunchOverrides): Promise<BrowserContext> {
@@ -218,6 +241,7 @@ export class BrowserSessionManager {
         this.cdpBrowser = null;
         this.context = null;
         this.page = null;
+        this.threadPages.clear();
         this.activeHeadless = null;
       });
 
@@ -261,6 +285,7 @@ export class BrowserSessionManager {
       this.cdpBrowser = null;
       this.context = null;
       this.page = null;
+      this.threadPages.clear();
       this.activeHeadless = null;
       try {
         const cdp = await browser.newBrowserCDPSession();
@@ -279,6 +304,7 @@ export class BrowserSessionManager {
       } finally {
         this.context = null;
         this.page = null;
+        this.threadPages.clear();
         this.activeHeadless = null;
       }
     }

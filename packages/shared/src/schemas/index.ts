@@ -87,8 +87,15 @@ export const SubmitTaskInputSchema = z.object({
   priority: z.enum(['high', 'normal', 'low']).default('normal'),
   continue_session: z
     .boolean()
-    .default(false)
-    .describe('If true, reuse the active AI Studio chat thread instead of opening a new chat.'),
+    .optional()
+    .describe(
+      'Reuse the prior AI Studio chat thread instead of opening a new chat. Defaults to true when the task has a saved chatUrl or previous_task_id, otherwise false.',
+    ),
+  chat_url: z
+    .string()
+    .url()
+    .optional()
+    .describe('Optional AI Studio chat URL (https://aistudio.google.com/prompts/...) to resume directly.'),
 });
 
 export const TaskIdInputSchema = z.object({

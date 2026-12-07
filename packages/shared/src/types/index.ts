@@ -145,6 +145,8 @@ export interface TaskRecord {
   attachments: string[];
   resultPath: string | null;
   patchPath: string | null;
+  previousTaskId: string | null;
+  chatUrl: string | null;
   submissionHash: string | null;
   error: TaskError | null;
   createdAt: string;
@@ -180,6 +182,7 @@ export interface GenerationResult {
   extractedAt: string;
   actualTokens?: number | null;
   tokenDelta?: number | null;
+  chatUrl?: string | null;
 }
 
 export interface BrowserHealthStatus {

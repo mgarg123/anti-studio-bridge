@@ -232,6 +232,20 @@ export const AI_STUDIO_SELECTORS = {
     '[id*="captcha" i]',
     'text=/verify you are human|unusual traffic|confirm you.re not a robot/i',
   ],
+
+  // Google Drive persistence / Save prompt controls
+  driveNudgeCandidates: [
+    'div.enable-drive-nudge',
+    'button:has-text("Enable Google Drive")',
+  ],
+  viewMoreActionsCandidates: [
+    'button[aria-label="View more actions"]',
+    'div.overflow-menu-wrapper button[aria-haspopup="menu"]',
+  ],
+  savePromptMenuItemCandidates: [
+    'button[data-test-manual-save]',
+    'button[role="menuitem"][aria-label="Save prompt"]',
+  ],
 } as const;
 
 export async function findFirstVisibleLocator(

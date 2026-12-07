@@ -454,4 +454,56 @@ describe('task-engine', () => {
       }),
     ).toThrowError(AntiStudioBridgeError);
   });
+
+  it('persists chatUrl on completion and inherits it in follow-up tasks via previousTaskId', () => {
+    const repoRoot = path.resolve(process.cwd());
+    const { tmpDir, paths } = createTempPaths(repoRoot);
+    const taskStore = new TaskStore(paths.databasePath);
+    const artifactStore = new TaskArtifactStore(paths);
+    const settingsStore = new SettingsStore(paths, taskStore);
+    const manager = new TaskManager(taskStore, artifactStore, settingsStore);
+
+    cleanups.push(() => {
+      taskStore.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    });
+
+    const first = manager.prepareTask({
+      taskDescription: 'Perform RCA on crash',
+      taskType: 'debugging',
+    });
+    expect(first.task.previousTaskId).toBeNull();
+    expect(first.task.chatUrl).toBeNull();
+
+    manager.beginSubmission(first.task.id);
+    const chatUrl = 'https://aistudio.google.com/prompts/1abcDEF234';
+    const completed = manager.completeTask(first.task.id, {
+      taskId: first.task.id,
+      modelUsed: 'Model X',
+      thinkingLevel: 'High',
+      responseText: 'RCA findings...',
+      thinkingText: null,
+      durationMs: 1200,
+      chatUrl,
+      appliedSettings: {
+        selectedModel: 'Model X',
+        thinkingLevel: 'High',
+        availableThinkingLevels: ['Low', 'High'],
+        systemInstructionsApplied: true,
+        toolsApplied: {},
+        advancedApplied: {},
+        warnings: [],
+      },
+      extractedAt: new Date().toISOString(),
+    });
+    expect(completed.chatUrl).toBe(chatUrl);
+
+    const followUp = manager.prepareTask({
+      taskDescription: 'Now generate the fix',
+      taskType: 'feature_implementation',
+      previousTaskId: first.task.id,
+    });
+    expect(followUp.task.previousTaskId).toBe(first.task.id);
+    expect(followUp.task.chatUrl).toBe(chatUrl);
+  });
 });

@@ -62,6 +62,10 @@ export class TaskManager {
       (hasText
         ? deriveTitle(params.taskDescription)
         : `Image task (${stagedAttachments.length} attachment${stagedAttachments.length === 1 ? '' : 's'})`);
+    const previousTask = params.previousTaskId
+      ? this.taskStore.getTask(params.previousTaskId)
+      : null;
+
     const budgetTokens = params.contextBudget ?? defaults.defaultContextBudgetTokens;
     const repositoryRoot = params.repositoryRoot ?? null;
 
@@ -119,6 +123,13 @@ export class TaskManager {
       ].join('\n');
     }
 
+    if (previousTask && !previousTask.chatUrl && previousTask.resultPath && promptText.length > 0) {
+      const priorSummary = this.loadPriorResponseSummary(previousTask);
+      if (priorSummary) {
+        promptText = `${priorSummary}\n\n${promptText}`;
+      }
+    }
+
     const artifactPaths = this.artifactStore.writePreparedArtifacts(
       taskId,
       promptText,
@@ -155,6 +166,8 @@ export class TaskManager {
         contextManifestPath: artifactPaths.contextManifestPath,
         contextSummaryPath: artifactPaths.contextSummaryPath,
         attachments: stagedAttachments,
+        previousTaskId: params.previousTaskId ?? null,
+        chatUrl: previousTask?.chatUrl ?? null,
         submissionHash,
       },
       'CREATED',
@@ -260,6 +273,7 @@ export class TaskManager {
       thinkingLevel: result.thinkingLevel,
       resultPath,
       patchPath,
+      chatUrl: result.chatUrl ?? current.chatUrl ?? null,
     });
     this.artifactStore.syncTaskSnapshot(completed);
 
@@ -310,6 +324,24 @@ export class TaskManager {
     });
     this.artifactStore.syncTaskSnapshot(cancelled);
     return cancelled;
+  }
+
+  private loadPriorResponseSummary(previousTask: TaskRecord): string | null {
+    try {
+      const compact = this.artifactStore.readResult(previousTask, 'compact');
+      const trimmed = compact.text.trim();
+      if (!trimmed) {
+        return null;
+      }
+      const snippet = trimmed.slice(0, 2000);
+      return [
+        `<prior_turn_summary task_id="${previousTask.id}">`,
+        snippet,
+        '</prior_turn_summary>',
+      ].join('\n');
+    } catch {
+      return null;
+    }
   }
 
   private loadPriorFileHashes(previousTaskId?: string): Map<string, string> | undefined {
