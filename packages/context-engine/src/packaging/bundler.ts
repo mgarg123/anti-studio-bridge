@@ -22,6 +22,7 @@ export interface BuildContextBundleInput {
   maxFilesInBundle?: number;
   sliceLargeFiles?: boolean;
   strictIncludedOnly?: boolean;
+  deltaOnly?: boolean;
   previousFileHashes?: Map<string, string>;
 }
 
@@ -75,7 +76,12 @@ export class ContextEngine {
 
     const relevantCandidates = ranked.filter((r) => r.score >= 12);
     let candidatePool: RankedFile[];
-    if (input.strictIncludedOnly && explicitSet.size > 0) {
+    if (input.deltaOnly && input.previousFileHashes) {
+      candidatePool =
+        explicitSet.size > 0
+          ? ranked.filter((r) => explicitSet.has(r.file.relativePath))
+          : ranked.filter((r) => input.previousFileHashes!.has(r.file.relativePath));
+    } else if (input.strictIncludedOnly && explicitSet.size > 0) {
       candidatePool = ranked.filter((r) => explicitSet.has(r.file.relativePath));
     } else {
       candidatePool =

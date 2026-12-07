@@ -506,4 +506,60 @@ describe('task-engine', () => {
     expect(followUp.task.previousTaskId).toBe(first.task.id);
     expect(followUp.task.chatUrl).toBe(chatUrl);
   });
+
+  it('skips unchanged files without repo padding across multi-turn chains (delta and none modes)', () => {
+    const repoRoot = path.resolve(process.cwd());
+    const { tmpDir, paths } = createTempPaths(repoRoot);
+    const sampleRepo = path.join(tmpDir, 'repo');
+    fs.mkdirSync(path.join(sampleRepo, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(sampleRepo, 'src', 'a.ts'), 'export const a = 1;\n');
+    fs.writeFileSync(path.join(sampleRepo, 'src', 'b.ts'), 'export const b = 2;\n');
+
+    const taskStore = new TaskStore(paths.databasePath);
+    const artifactStore = new TaskArtifactStore(paths);
+    const settingsStore = new SettingsStore(paths, taskStore);
+    const manager = new TaskManager(taskStore, artifactStore, settingsStore);
+
+    cleanups.push(() => {
+      taskStore.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    });
+
+    // Turn 1: only a.ts explicitly included with strictIncludedOnly
+    const t1 = manager.prepareTask({
+      taskDescription: 'Inspect a.ts',
+      taskType: 'debugging',
+      repositoryRoot: sampleRepo,
+      includedFiles: ['src/a.ts'],
+      strictIncludedOnly: true,
+    });
+    expect(t1.manifest.files.map((f) => f.relativePath)).toEqual(['src/a.ts']);
+
+    // Turn 2: auto (delta) with same repoRoot and no changes -> 0 files (must NOT pad b.ts)
+    const t2 = manager.prepareTask({
+      taskDescription: 'Give me the fix for a.ts',
+      taskType: 'feature_implementation',
+      repositoryRoot: sampleRepo,
+      previousTaskId: t1.task.id,
+    });
+    expect(t2.manifest.files).toHaveLength(0);
+
+    // Turn 3: chained off t2 -> cumulative hashes still remember a.ts from t1 -> 0 files
+    const t3 = manager.prepareTask({
+      taskDescription: 'Now add a test for that fix',
+      taskType: 'testing',
+      repositoryRoot: sampleRepo,
+      previousTaskId: t2.task.id,
+    });
+    expect(t3.manifest.files).toHaveLength(0);
+
+    // Explicit contextMode: 'none' skips repo bundling even without previousTaskId
+    const promptOnly = manager.prepareTask({
+      taskDescription: 'Just answer a question',
+      taskType: 'general_question',
+      repositoryRoot: sampleRepo,
+      contextMode: 'none',
+    });
+    expect(promptOnly.manifest.files).toHaveLength(0);
+  });
 });

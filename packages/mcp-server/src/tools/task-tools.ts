@@ -122,6 +122,7 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
           ...(input.attachments ? { attachments: input.attachments } : {}),
           ...(effectiveBudget ? { contextBudget: effectiveBudget } : {}),
           ...(input.previous_task_id ? { previousTaskId: input.previous_task_id } : {}),
+          contextMode: input.context_mode,
           sliceLargeFiles: input.slice_large_files,
           strictIncludedOnly: input.strict_included_only,
           ...(input.title ? { title: input.title } : {}),

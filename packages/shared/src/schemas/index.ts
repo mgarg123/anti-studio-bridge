@@ -42,6 +42,8 @@ export const SetSettingsInputSchema = z.object({
   applyImmediately: z.boolean().optional(),
 });
 
+export const ContextModeSchema = z.enum(['auto', 'full', 'delta', 'none']);
+
 export const PrepareTaskInputSchema = z.object({
   task_description: z
     .string()
@@ -63,7 +65,10 @@ export const PrepareTaskInputSchema = z.object({
     .min(1)
     .max(128)
     .optional()
-    .describe('Optional prior task ID to skip re-sending unchanged files in follow-up tasks.'),
+    .describe('Optional prior task ID to link the thread and skip re-sending unchanged files in follow-up tasks.'),
+  context_mode: ContextModeSchema.default('auto').describe(
+    'Context bundling mode: "auto" (delta when previous_task_id is set, full otherwise), "full" (bundle repo context), "delta" (only modified or explicitly included files, no repo padding), or "none" (prompt only, zero repo files).',
+  ),
   slice_large_files: z
     .boolean()
     .default(true)

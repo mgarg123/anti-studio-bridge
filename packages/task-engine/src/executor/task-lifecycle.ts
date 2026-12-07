@@ -22,6 +22,7 @@ export interface PrepareTaskParams {
   attachments?: string[];
   contextBudget?: number;
   previousTaskId?: string;
+  contextMode?: 'auto' | 'full' | 'delta' | 'none';
   sliceLargeFiles?: boolean;
   strictIncludedOnly?: boolean;
   title?: string;
@@ -73,7 +74,17 @@ export class TaskManager {
     let manifest: ContextManifest;
     let summaryMarkdown: string;
 
-    if (repositoryRoot && fs.existsSync(repositoryRoot)) {
+    const requestedMode = params.contextMode ?? 'auto';
+    const effectiveMode =
+      requestedMode === 'none'
+        ? 'none'
+        : requestedMode === 'auto' && params.previousTaskId
+          ? 'delta'
+          : requestedMode === 'delta'
+            ? 'delta'
+            : 'full';
+
+    if (effectiveMode !== 'none' && repositoryRoot && fs.existsSync(repositoryRoot)) {
       const previousFileHashes = this.loadPriorFileHashes(params.previousTaskId);
       const bundle = this.contextEngine.buildBundle({
         repositoryRoot,
@@ -85,6 +96,7 @@ export class TaskManager {
         configDir: this.configDir,
         sliceLargeFiles: params.sliceLargeFiles,
         strictIncludedOnly: params.strictIncludedOnly,
+        deltaOnly: effectiveMode === 'delta',
         previousFileHashes,
       });
       promptText = bundle.promptText;
@@ -348,24 +360,44 @@ export class TaskManager {
     if (!previousTaskId) {
       return undefined;
     }
-    const prior = this.taskStore.getTask(previousTaskId);
-    if (!prior?.contextManifestPath || !fs.existsSync(prior.contextManifestPath)) {
-      return undefined;
-    }
-    try {
-      const manifest = JSON.parse(
-        fs.readFileSync(prior.contextManifestPath, 'utf8'),
-      ) as ContextManifest;
-      const hashes = new Map<string, string>();
-      for (const entry of manifest.files) {
-        if (entry.sha256) {
-          hashes.set(entry.relativePath, entry.sha256);
-        }
+
+    // Walk the full previousTaskId chain oldest -> newest so multi-turn follow-ups never re-send earlier files
+    const chain: TaskRecord[] = [];
+    const seen = new Set<string>();
+    let cursorId: string | null = previousTaskId;
+    while (cursorId && !seen.has(cursorId)) {
+      seen.add(cursorId);
+      const record = this.taskStore.getTask(cursorId);
+      if (!record) {
+        break;
       }
-      return hashes;
-    } catch {
+      chain.push(record);
+      cursorId = record.previousTaskId;
+    }
+
+    if (chain.length === 0) {
       return undefined;
     }
+
+    const hashes = new Map<string, string>();
+    for (const prior of chain.reverse()) {
+      if (!prior.contextManifestPath || !fs.existsSync(prior.contextManifestPath)) {
+        continue;
+      }
+      try {
+        const manifest = JSON.parse(
+          fs.readFileSync(prior.contextManifestPath, 'utf8'),
+        ) as ContextManifest;
+        for (const entry of manifest.files) {
+          if (entry.sha256) {
+            hashes.set(entry.relativePath, entry.sha256);
+          }
+        }
+      } catch {
+        // Ignore malformed manifest and continue accumulating earlier/later turns
+      }
+    }
+    return hashes.size > 0 ? hashes : undefined;
   }
 }
 
