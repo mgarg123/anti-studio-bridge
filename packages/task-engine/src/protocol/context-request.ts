@@ -9,7 +9,8 @@ export type ParsedPullRequestResult =
   | { detected: true; valid: true; request: ContextPullRequest }
   | { detected: true; valid: false; error: string };
 
-const FENCE_RE = /```anti-studio-context-request\s*\r?\n([\s\S]*?)```/i;
+const FENCE_RE =
+  /(?:```anti-studio-context-request\s*\r?\n|code\s+anti-studio-context-request[^\n{]*)\s*([\s\S]*?)(?:```|$)/i;
 const UNIFIED_DIFF_RE = /```diff\b[\s\S]*?(?:^|\n)---\s+a\/[\s\S]*?(?:^|\n)\+\+\+\s+b\//m;
 const PATCH_JSON_RE = /```json\s*\r?\n[\s\S]*?"files"\s*:\s*\[[\s\S]*?"(?:edits|content|mode)"[\s\S]*?```/i;
 const MAX_OUTSIDE_PROSE_CHARS = 1200;
