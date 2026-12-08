@@ -158,6 +158,11 @@ export class ContextEngine {
       const sha256 = crypto.createHash('sha256').update(sanitizedContent).digest('hex');
       const isExplicit = explicitSet.has(candidate.file.relativePath);
       const fidelityOverride = input.fileFidelityOverrides?.get(candidate.file.relativePath);
+
+      // When explicit includedFiles are provided, avoid padding unrelated organic files
+      if (explicitSet.size > 0 && !isExplicit && !fidelityOverride) {
+        continue;
+      }
       const priorLedger = input.previousLedger?.get(candidate.file.relativePath);
       const fullBlockTokens = estimateTokens(
         formatFileBlock(
