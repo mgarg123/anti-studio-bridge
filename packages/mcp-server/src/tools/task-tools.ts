@@ -15,6 +15,7 @@ import {
   toAntiStudioBridgeError,
 } from '@anti-studio-bridge/shared';
 import {
+  TaskOrchestrator,
   planTaskDeterministically,
   routeTaskDeterministically,
 } from '@anti-studio-bridge/task-engine';
@@ -125,6 +126,8 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
           contextMode: input.context_mode,
           sliceLargeFiles: input.slice_large_files,
           strictIncludedOnly: input.strict_included_only,
+          maxPullRounds: input.max_pull_rounds,
+          ...(input.focus_symbols ? { focusSymbols: input.focus_symbols } : {}),
           ...(input.title ? { title: input.title } : {}),
         });
 
@@ -205,22 +208,13 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
     async (input, toolCtx) => {
       try {
         const task = ctx.taskManager.beginSubmission(input.task_id, input.force_resubmit);
-        const settings = ctx.settingsStore.getSettings();
-        const defaults = ctx.settingsStore.getDefaults();
-        const promptText = ctx.artifactStore.readPrompt(task);
-        const systemInstructions = ctx.settingsStore.resolveEffectiveSystemInstructions(settings);
-        const requestedModel = task.selectedModel ?? settings.selectedModel ?? defaults.selectedModel;
-        const thinkingLevel = task.thinkingLevel ?? settings.thinkingLevel;
-        const timeoutMs = input.timeout_ms ?? defaults.generationTimeoutMs;
-        const targetChatUrl =
-          input.chat_url ??
-          task.chatUrl ??
-          (task.previousTaskId ? (ctx.taskStore.getTask(task.previousTaskId)?.chatUrl ?? null) : null);
-        const shouldContinue =
-          input.continue_session !== undefined
-            ? input.continue_session
-            : Boolean(targetChatUrl || task.previousTaskId);
-        const threadKey = resolveRootThreadKey(ctx.taskStore, task);
+        const orchestrator = new TaskOrchestrator(
+          ctx.taskStore,
+          ctx.artifactStore,
+          ctx.settingsStore,
+          ctx.taskManager,
+          ctx.paths.configDir,
+        );
 
         const progressToken = toolCtx?.mcpReq?._meta?.progressToken;
         const sendProgress = (progress: number, total: number, message: string): void => {
@@ -243,72 +237,16 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
         const queued = ctx.taskQueue.enqueue(
           task.id,
           async (signal) => {
-            try {
-              const result = await ctx.browserClient.executePrompt(
-                {
-                  taskId: task.id,
-                  promptText,
-                  ...(task.attachments.length > 0 ? { attachments: task.attachments } : {}),
-                  requestedModel,
-                  thinkingLevel,
-                  systemInstructions,
-                  tools: settings.tools,
-                  advanced: settings.advanced,
-                  timeoutMs,
-                  newChat: !shouldContinue,
-                  ...(shouldContinue && targetChatUrl ? { targetChatUrl } : {}),
-                  threadKey,
-                  signal,
-                },
-                (activeModel) => {
-                  if (thinkingLevel) {
-                    ctx.taskManager.markThinking(task.id, activeModel);
-                    sendProgress(
-                      20,
-                      100,
-                      `Thinking in Google AI Studio (${activeModel ?? requestedModel ?? 'default'})`,
-                    );
-                  } else {
-                    ctx.taskManager.markGenerating(task.id, activeModel);
-                    sendProgress(
-                      40,
-                      100,
-                      `Generating in Google AI Studio (${activeModel ?? requestedModel ?? 'default'})`,
-                    );
-                  }
-                },
-                (phase, activeModel) => {
-                  if (phase === 'THINKING') {
-                    ctx.taskManager.markThinking(task.id, activeModel);
-                    sendProgress(
-                      30,
-                      100,
-                      `Thinking in Google AI Studio (${activeModel ?? requestedModel ?? 'default'})`,
-                    );
-                  } else {
-                    ctx.taskManager.markGenerating(task.id, activeModel);
-                    sendProgress(
-                      55,
-                      100,
-                      `Generating response in Google AI Studio (${activeModel ?? requestedModel ?? 'default'})`,
-                    );
-                  }
-                },
-              );
-              ctx.taskManager.completeTask(task.id, result);
-            } catch (err) {
-              const bridgeErr = toAntiStudioBridgeError(err);
-              if (bridgeErr.code === 'TASK_CANCELLED') {
-                ctx.taskManager.cancelTask(task.id, bridgeErr.message);
-              } else {
-                ctx.taskManager.failTask(task.id, {
-                  code: bridgeErr.code,
-                  message: bridgeErr.message,
-                  ...(bridgeErr.details ? { details: bridgeErr.details } : {}),
-                });
-              }
-              throw bridgeErr;
-            }
+            await orchestrator.executeTask({
+              taskId: task.id,
+              browserClient: ctx.browserClient,
+              ...(input.continue_session !== undefined ? { continueSession: input.continue_session } : {}),
+              ...(input.chat_url ? { chatUrl: input.chat_url } : {}),
+              ...(input.timeout_ms !== undefined ? { timeoutMs: input.timeout_ms } : {}),
+              ...(input.max_pull_rounds !== undefined ? { maxPullRounds: input.max_pull_rounds } : {}),
+              signal,
+              onProgress: sendProgress,
+            });
           },
           input.priority,
         );
@@ -413,9 +351,11 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
                   progress:
                     task.status === 'GENERATING'
                       ? 65
-                      : task.status === 'THINKING'
-                        ? 35
-                        : 15,
+                      : task.status === 'FETCHING_CONTEXT'
+                        ? 50
+                        : task.status === 'THINKING'
+                          ? 35
+                          : 15,
                   total: 100,
                   message: `Task ${task.id}: ${task.status}`,
                 },
@@ -573,23 +513,4 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
       }
     },
   );
-}
-
-function resolveRootThreadKey(
-  taskStore: AiStudioRuntimeContext['taskStore'],
-  task: { id: string; previousTaskId: string | null },
-): string {
-  const seen = new Set<string>([task.id]);
-  let currentId = task.id;
-  let prevId = task.previousTaskId;
-  while (prevId && !seen.has(prevId)) {
-    seen.add(prevId);
-    const parent = taskStore.getTask(prevId);
-    if (!parent) {
-      return prevId;
-    }
-    currentId = parent.id;
-    prevId = parent.previousTaskId;
-  }
-  return currentId;
 }

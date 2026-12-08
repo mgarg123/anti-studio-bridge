@@ -15,6 +15,7 @@ import {
   SettingsStore,
   TaskArtifactStore,
   TaskManager,
+  TaskOrchestrator,
   TaskStore,
   buildAnalyticsReport,
   deleteTaskAndArtifacts,
@@ -466,24 +467,19 @@ async function main(): Promise<void> {
 
         console.log(`Prepared task: ${prepared.task.id}`);
         const activeTask = taskManager.beginSubmission(prepared.task.id, true);
-        const effectiveSettings = settingsStore.getSettings();
-        const result = await client.executePrompt(
-          {
-            taskId: activeTask.id,
-            promptText: artifactStore.readPrompt(activeTask),
-            requestedModel: effectiveSettings.selectedModel ?? defaults.selectedModel,
-            thinkingLevel: effectiveSettings.thinkingLevel,
-            systemInstructions: settingsStore.resolveEffectiveSystemInstructions(effectiveSettings),
-            tools: effectiveSettings.tools,
-            advanced: effectiveSettings.advanced,
-            timeoutMs: defaults.generationTimeoutMs,
-            newChat: true,
-          },
-          (selectedModel) => {
-            taskManager.markGenerating(activeTask.id, selectedModel);
-          },
+        const orchestrator = new TaskOrchestrator(
+          taskStore,
+          artifactStore,
+          settingsStore,
+          taskManager,
+          paths.configDir,
         );
-        const completed = taskManager.completeTask(activeTask.id, result);
+        const { task: completed, result } = await orchestrator.executeTask({
+          taskId: activeTask.id,
+          browserClient: client,
+          continueSession: false,
+          maxPullRounds: 0,
+        });
         console.log('\n--- E2E RESULT ---');
         console.log(JSON.stringify({
           taskId: completed.id,

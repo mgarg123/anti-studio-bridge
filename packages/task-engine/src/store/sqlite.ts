@@ -38,6 +38,46 @@ interface TaskRow {
   completed_at: string | null;
 }
 
+export type ContextLedgerFidelity = 'index' | 'skeleton' | 'sliced' | 'full';
+
+export interface ThreadContextLedgerEntry {
+  threadKey: string;
+  relativePath: string;
+  fidelity: ContextLedgerFidelity;
+  intervals: Array<[number, number]>;
+  contentSha256: string;
+  lastTaskId: string;
+  snapshotText: string | null;
+  updatedAt: string;
+}
+
+export interface UpsertThreadLedgerEntryInput {
+  relativePath: string;
+  fidelity: ContextLedgerFidelity;
+  intervals: Array<[number, number]>;
+  contentSha256: string;
+  lastTaskId: string;
+  snapshotText?: string | null;
+}
+
+interface LedgerRow {
+  thread_key: string;
+  relative_path: string;
+  fidelity: string;
+  intervals_json: string;
+  content_sha256: string;
+  last_task_id: string;
+  snapshot_text: string | null;
+  updated_at: string;
+}
+
+const FIDELITY_RANK: Record<ContextLedgerFidelity, number> = {
+  index: 0,
+  skeleton: 1,
+  sliced: 2,
+  full: 3,
+};
+
 export interface CreateTaskInput {
   id: string;
   taskType: TaskType;
@@ -90,7 +130,7 @@ export class TaskStore {
   public reconcileInterruptedTasks(): number {
     const now = new Date().toISOString();
     const orphaned = this.db
-      .prepare("SELECT id, status FROM tasks WHERE status IN ('SUBMITTING', 'THINKING', 'GENERATING')")
+      .prepare("SELECT id, status FROM tasks WHERE status IN ('SUBMITTING', 'THINKING', 'GENERATING', 'FETCHING_CONTEXT')")
       .all() as Array<{ id: string; status: TaskStatus }>;
 
     if (orphaned.length === 0) {
@@ -190,6 +230,11 @@ export class TaskStore {
         token_delta INTEGER NOT NULL DEFAULT 0,
         files_bundled INTEGER NOT NULL DEFAULT 0,
         files_sliced INTEGER NOT NULL DEFAULT 0,
+        context_mode TEXT,
+        pull_rounds INTEGER NOT NULL DEFAULT 0,
+        skeleton_files INTEGER NOT NULL DEFAULT 0,
+        full_files INTEGER NOT NULL DEFAULT 0,
+        estimated_tokens_saved INTEGER NOT NULL DEFAULT 0,
         compact_response_chars INTEGER NOT NULL DEFAULT 0,
         full_response_chars INTEGER NOT NULL DEFAULT 0,
         duration_ms INTEGER NOT NULL DEFAULT 0,
@@ -201,6 +246,21 @@ export class TaskStore {
 
       CREATE INDEX IF NOT EXISTS idx_telemetry_created
         ON task_telemetry (created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS thread_context_ledger (
+        thread_key TEXT NOT NULL,
+        relative_path TEXT NOT NULL,
+        fidelity TEXT NOT NULL,
+        intervals_json TEXT NOT NULL,
+        content_sha256 TEXT NOT NULL,
+        last_task_id TEXT NOT NULL,
+        snapshot_text TEXT,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (thread_key, relative_path)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_ledger_last_task
+        ON thread_context_ledger (last_task_id);
     `);
 
     this.ensureTaskColumns();
@@ -234,6 +294,21 @@ export class TaskStore {
     }
     if (!existing.has('token_delta')) {
       this.db.exec('ALTER TABLE task_telemetry ADD COLUMN token_delta INTEGER NOT NULL DEFAULT 0');
+    }
+    if (!existing.has('context_mode')) {
+      this.db.exec('ALTER TABLE task_telemetry ADD COLUMN context_mode TEXT');
+    }
+    if (!existing.has('pull_rounds')) {
+      this.db.exec('ALTER TABLE task_telemetry ADD COLUMN pull_rounds INTEGER NOT NULL DEFAULT 0');
+    }
+    if (!existing.has('skeleton_files')) {
+      this.db.exec('ALTER TABLE task_telemetry ADD COLUMN skeleton_files INTEGER NOT NULL DEFAULT 0');
+    }
+    if (!existing.has('full_files')) {
+      this.db.exec('ALTER TABLE task_telemetry ADD COLUMN full_files INTEGER NOT NULL DEFAULT 0');
+    }
+    if (!existing.has('estimated_tokens_saved')) {
+      this.db.exec('ALTER TABLE task_telemetry ADD COLUMN estimated_tokens_saved INTEGER NOT NULL DEFAULT 0');
     }
   }
 
@@ -485,6 +560,98 @@ export class TaskStore {
       .run(key, JSON.stringify(value), now);
   }
 
+  public getThreadLedger(threadKey: string): Map<string, ThreadContextLedgerEntry> {
+    const rows = this.db
+      .prepare('SELECT * FROM thread_context_ledger WHERE thread_key = ?')
+      .all(threadKey) as unknown as LedgerRow[];
+    const map = new Map<string, ThreadContextLedgerEntry>();
+    for (const row of rows) {
+      map.set(row.relative_path, {
+        threadKey: row.thread_key,
+        relativePath: row.relative_path,
+        fidelity: parseLedgerFidelity(row.fidelity),
+        intervals: parseIntervalsJson(row.intervals_json),
+        contentSha256: row.content_sha256,
+        lastTaskId: row.last_task_id,
+        snapshotText: row.snapshot_text,
+        updatedAt: row.updated_at,
+      });
+    }
+    return map;
+  }
+
+  public upsertThreadLedgerEntries(
+    threadKey: string,
+    entries: UpsertThreadLedgerEntryInput[],
+  ): void {
+    if (entries.length === 0) {
+      return;
+    }
+    const now = new Date().toISOString();
+    const selectExisting = this.db.prepare(
+      'SELECT * FROM thread_context_ledger WHERE thread_key = ? AND relative_path = ?',
+    );
+    const upsertStmt = this.db.prepare(`
+      INSERT INTO thread_context_ledger (
+        thread_key, relative_path, fidelity, intervals_json,
+        content_sha256, last_task_id, snapshot_text, updated_at
+      ) VALUES (
+        @threadKey, @relativePath, @fidelity, @intervalsJson,
+        @contentSha256, @lastTaskId, @snapshotText, @now
+      )
+      ON CONFLICT(thread_key, relative_path) DO UPDATE SET
+        fidelity = excluded.fidelity,
+        intervals_json = excluded.intervals_json,
+        content_sha256 = excluded.content_sha256,
+        last_task_id = excluded.last_task_id,
+        snapshot_text = excluded.snapshot_text,
+        updated_at = excluded.updated_at
+    `);
+
+    this.transaction(() => {
+      for (const entry of entries) {
+        const existing = selectExisting.get(threadKey, entry.relativePath) as LedgerRow | undefined;
+        let nextFidelity: ContextLedgerFidelity = entry.fidelity;
+        let nextIntervals = normalizeIntervalTuples(entry.intervals);
+        let nextSnapshot: string | null = entry.snapshotText ?? null;
+
+        if (existing && existing.content_sha256 === entry.contentSha256) {
+          const prevFidelity = parseLedgerFidelity(existing.fidelity);
+          if (FIDELITY_RANK[prevFidelity] > FIDELITY_RANK[nextFidelity]) {
+            nextFidelity = prevFidelity;
+          }
+          const prevIntervals = parseIntervalsJson(existing.intervals_json);
+          nextIntervals = normalizeIntervalTuples([...prevIntervals, ...nextIntervals]);
+          if (nextSnapshot === null && existing.snapshot_text !== null) {
+            nextSnapshot = existing.snapshot_text;
+          }
+        }
+
+        upsertStmt.run({
+          threadKey,
+          relativePath: entry.relativePath,
+          fidelity: nextFidelity,
+          intervalsJson: JSON.stringify(nextIntervals),
+          contentSha256: entry.contentSha256,
+          lastTaskId: entry.lastTaskId,
+          snapshotText: nextSnapshot,
+          now,
+        });
+      }
+    });
+  }
+
+  public pruneOrphanedLedgerRows(): number {
+    const info = this.db
+      .prepare(
+        `DELETE FROM thread_context_ledger
+         WHERE thread_key NOT IN (SELECT id FROM tasks)
+           AND last_task_id NOT IN (SELECT id FROM tasks)`,
+      )
+      .run();
+    return Number(info.changes);
+  }
+
   public upsertTelemetry(entry: {
     taskId: string;
     taskType: TaskType;
@@ -496,6 +663,11 @@ export class TaskStore {
     tokenDelta?: number;
     filesBundled?: number;
     filesSliced?: number;
+    contextMode?: string | null;
+    pullRounds?: number;
+    skeletonFiles?: number;
+    fullFiles?: number;
+    estimatedTokensSaved?: number;
     compactResponseChars?: number;
     fullResponseChars?: number;
     durationMs?: number;
@@ -508,12 +680,14 @@ export class TaskStore {
           task_id, task_type, model_used, thinking_level, status,
           estimated_prompt_tokens, actual_tokens, token_delta,
           files_bundled, files_sliced,
+          context_mode, pull_rounds, skeleton_files, full_files, estimated_tokens_saved,
           compact_response_chars, full_response_chars, duration_ms, error_code,
           created_at, updated_at
         ) VALUES (
           @taskId, @taskType, @modelUsed, @thinkingLevel, @status,
           @estimatedPromptTokens, @actualTokens, @tokenDelta,
           @filesBundled, @filesSliced,
+          @contextMode, @pullRounds, @skeletonFiles, @fullFiles, @estimatedTokensSaved,
           @compactResponseChars, @fullResponseChars, @durationMs, @errorCode,
           @now, @now
         )
@@ -526,6 +700,11 @@ export class TaskStore {
           token_delta = CASE WHEN excluded.token_delta > 0 THEN excluded.token_delta ELSE task_telemetry.token_delta END,
           files_bundled = CASE WHEN excluded.files_bundled > 0 THEN excluded.files_bundled ELSE task_telemetry.files_bundled END,
           files_sliced = CASE WHEN excluded.files_sliced > 0 THEN excluded.files_sliced ELSE task_telemetry.files_sliced END,
+          context_mode = COALESCE(excluded.context_mode, task_telemetry.context_mode),
+          pull_rounds = CASE WHEN excluded.pull_rounds > 0 THEN excluded.pull_rounds ELSE task_telemetry.pull_rounds END,
+          skeleton_files = CASE WHEN excluded.skeleton_files > 0 THEN excluded.skeleton_files ELSE task_telemetry.skeleton_files END,
+          full_files = CASE WHEN excluded.full_files > 0 THEN excluded.full_files ELSE task_telemetry.full_files END,
+          estimated_tokens_saved = CASE WHEN excluded.estimated_tokens_saved > 0 THEN excluded.estimated_tokens_saved ELSE task_telemetry.estimated_tokens_saved END,
           compact_response_chars = CASE WHEN excluded.compact_response_chars > 0 THEN excluded.compact_response_chars ELSE task_telemetry.compact_response_chars END,
           full_response_chars = CASE WHEN excluded.full_response_chars > 0 THEN excluded.full_response_chars ELSE task_telemetry.full_response_chars END,
           duration_ms = CASE WHEN excluded.duration_ms > 0 THEN excluded.duration_ms ELSE task_telemetry.duration_ms END,
@@ -543,6 +722,11 @@ export class TaskStore {
         tokenDelta: entry.tokenDelta ?? 0,
         filesBundled: entry.filesBundled ?? 0,
         filesSliced: entry.filesSliced ?? 0,
+        contextMode: entry.contextMode ?? null,
+        pullRounds: entry.pullRounds ?? 0,
+        skeletonFiles: entry.skeletonFiles ?? 0,
+        fullFiles: entry.fullFiles ?? 0,
+        estimatedTokensSaved: entry.estimatedTokensSaved ?? 0,
         compactResponseChars: entry.compactResponseChars ?? 0,
         fullResponseChars: entry.fullResponseChars ?? 0,
         durationMs: entry.durationMs ?? 0,
@@ -562,6 +746,11 @@ export class TaskStore {
     tokenDelta: number;
     filesBundled: number;
     filesSliced: number;
+    contextMode: string | null;
+    pullRounds: number;
+    skeletonFiles: number;
+    fullFiles: number;
+    estimatedTokensSaved: number;
     compactResponseChars: number;
     fullResponseChars: number;
     durationMs: number;
@@ -589,6 +778,11 @@ export class TaskStore {
       tokenDelta: Number(r['token_delta'] ?? 0),
       filesBundled: Number(r['files_bundled'] ?? 0),
       filesSliced: Number(r['files_sliced'] ?? 0),
+      contextMode: (r['context_mode'] as string | null) ?? null,
+      pullRounds: Number(r['pull_rounds'] ?? 0),
+      skeletonFiles: Number(r['skeleton_files'] ?? 0),
+      fullFiles: Number(r['full_files'] ?? 0),
+      estimatedTokensSaved: Number(r['estimated_tokens_saved'] ?? 0),
       compactResponseChars: Number(r['compact_response_chars'] ?? 0),
       fullResponseChars: Number(r['full_response_chars'] ?? 0),
       durationMs: Number(r['duration_ms'] ?? 0),
@@ -599,7 +793,11 @@ export class TaskStore {
 
   public deleteTaskRow(taskId: string): boolean {
     const info = this.db.prepare('DELETE FROM tasks WHERE id = ?').run(taskId);
-    return Number(info.changes) > 0;
+    const deleted = Number(info.changes) > 0;
+    if (deleted) {
+      this.pruneOrphanedLedgerRows();
+    }
+    return deleted;
   }
 
   public listTasksOlderThan(cutoffIso: string, keepRecent: number): TaskRecord[] {
@@ -660,4 +858,58 @@ function parseAttachmentsJson(raw: string | null): string[] {
   } catch {
     return [];
   }
+}
+
+function parseLedgerFidelity(raw: string): ContextLedgerFidelity {
+  if (raw === 'index' || raw === 'skeleton' || raw === 'sliced' || raw === 'full') {
+    return raw;
+  }
+  return 'full';
+}
+
+function parseIntervalsJson(raw: string | null): Array<[number, number]> {
+  if (!raw) {
+    return [];
+  }
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
+    const tuples: Array<[number, number]> = [];
+    for (const item of parsed) {
+      if (
+        Array.isArray(item) &&
+        item.length === 2 &&
+        typeof item[0] === 'number' &&
+        typeof item[1] === 'number' &&
+        item[0] > 0 &&
+        item[1] >= item[0]
+      ) {
+        tuples.push([Math.floor(item[0]), Math.floor(item[1])]);
+      }
+    }
+    return normalizeIntervalTuples(tuples);
+  } catch {
+    return [];
+  }
+}
+
+function normalizeIntervalTuples(intervals: Array<[number, number]>): Array<[number, number]> {
+  if (intervals.length === 0) {
+    return [];
+  }
+  const sorted = [...intervals]
+    .filter(([s, e]) => Number.isFinite(s) && Number.isFinite(e) && s > 0 && e >= s)
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const merged: Array<[number, number]> = [];
+  for (const [start, end] of sorted) {
+    const last = merged[merged.length - 1];
+    if (!last || start > last[1] + 1) {
+      merged.push([start, end]);
+    } else {
+      last[1] = Math.max(last[1], end);
+    }
+  }
+  return merged;
 }

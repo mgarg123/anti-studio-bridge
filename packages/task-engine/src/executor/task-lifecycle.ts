@@ -1,6 +1,10 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { ContextEngine } from '@anti-studio-bridge/context-engine';
+import {
+  ContextEngine,
+  type DeliveredContextRecord,
+  type PriorLedgerEntry,
+} from '@anti-studio-bridge/context-engine';
 import {
   type ContextManifest,
   type GenerationResult,
@@ -13,6 +17,8 @@ import type { TaskArtifactStore } from '../store/artifacts.js';
 import type { SettingsStore } from '../store/settings-store.js';
 import type { TaskStore } from '../store/sqlite.js';
 
+const MAX_LEDGER_SNAPSHOT_BYTES = 128 * 1024;
+
 export interface PrepareTaskParams {
   taskDescription: string;
   taskType: TaskType;
@@ -22,9 +28,12 @@ export interface PrepareTaskParams {
   attachments?: string[];
   contextBudget?: number;
   previousTaskId?: string;
-  contextMode?: 'auto' | 'full' | 'delta' | 'none';
+  contextMode?: 'auto' | 'tiered' | 'explore_first' | 'full' | 'delta' | 'none';
   sliceLargeFiles?: boolean;
   strictIncludedOnly?: boolean;
+  fileFidelityOverrides?: Map<string, 'skeleton' | 'full'>;
+  maxPullRounds?: number;
+  focusSymbols?: string[];
   title?: string;
 }
 
@@ -73,7 +82,10 @@ export class TaskManager {
     let promptText: string;
     let manifest: ContextManifest;
     let summaryMarkdown: string;
+    let deliveredRecords: DeliveredContextRecord[] = [];
+    let estimatedTokensSaved = 0;
 
+    const threadKey = this.resolveRootThreadKey(taskId, params.previousTaskId ?? null);
     const requestedMode = params.contextMode ?? 'auto';
     const effectiveMode =
       requestedMode === 'none'
@@ -82,10 +94,14 @@ export class TaskManager {
           ? 'delta'
           : requestedMode === 'delta'
             ? 'delta'
-            : 'full';
+            : requestedMode === 'explore_first'
+              ? 'explore_first'
+              : requestedMode === 'tiered'
+                ? 'tiered'
+                : 'full';
 
     if (effectiveMode !== 'none' && repositoryRoot && fs.existsSync(repositoryRoot)) {
-      const previousFileHashes = this.loadPriorFileHashes(params.previousTaskId);
+      const previousLedger = this.loadThreadContextLedger(threadKey, params.previousTaskId);
       const bundle = this.contextEngine.buildBundle({
         repositoryRoot,
         taskDescription: params.taskDescription,
@@ -97,10 +113,13 @@ export class TaskManager {
         sliceLargeFiles: params.sliceLargeFiles,
         strictIncludedOnly: params.strictIncludedOnly,
         deltaOnly: effectiveMode === 'delta',
-        previousFileHashes,
+        ...(previousLedger ? { previousLedger } : {}),
+        ...(params.fileFidelityOverrides ? { fileFidelityOverrides: params.fileFidelityOverrides } : {}),
       });
       promptText = bundle.promptText;
       manifest = bundle.manifest;
+      deliveredRecords = bundle.deliveredRecords;
+      estimatedTokensSaved = bundle.estimatedTokensSaved;
       summaryMarkdown = [
         `# Task ${taskId}: ${title}`,
         `- Type: ${params.taskType}`,
@@ -190,6 +209,20 @@ export class TaskManager {
     });
     this.artifactStore.syncTaskSnapshot(ready);
 
+    if (deliveredRecords.length > 0) {
+      this.taskStore.upsertThreadLedgerEntries(
+        threadKey,
+        deliveredRecords.map((rec) => ({
+          relativePath: rec.relativePath,
+          fidelity: rec.fidelity,
+          intervals: rec.intervals,
+          contentSha256: rec.contentSha256,
+          lastTaskId: ready.id,
+          snapshotText: capLedgerSnapshot(rec.snapshotText),
+        })),
+      );
+    }
+
     this.taskStore.upsertTelemetry({
       taskId: ready.id,
       taskType: ready.taskType,
@@ -199,6 +232,10 @@ export class TaskManager {
       estimatedPromptTokens: manifest.estimatedTokens,
       filesBundled: manifest.files.length,
       filesSliced: manifest.files.filter((f) => f.sliced).length,
+      contextMode: effectiveMode,
+      skeletonFiles: deliveredRecords.filter((r) => r.fidelity === 'skeleton').length,
+      fullFiles: deliveredRecords.filter((r) => r.fidelity === 'full').length,
+      estimatedTokensSaved,
     });
 
     return {
@@ -211,7 +248,12 @@ export class TaskManager {
   public beginSubmission(taskId: string, forceResubmit = false): TaskRecord {
     const task = this.taskStore.getTaskOrThrow(taskId);
 
-    if (task.status === 'SUBMITTING' || task.status === 'THINKING' || task.status === 'GENERATING') {
+    if (
+      task.status === 'SUBMITTING' ||
+      task.status === 'THINKING' ||
+      task.status === 'GENERATING' ||
+      task.status === 'FETCHING_CONTEXT'
+    ) {
       throw new AntiStudioBridgeError(
         'DUPLICATE_SUBMISSION',
         `Task ${taskId} is already in progress (${task.status})`,
@@ -271,6 +313,30 @@ export class TaskManager {
     const updated = this.taskStore.transitionTask(taskId, 'GENERATING', {
       message: 'AI Studio response generation started',
       selectedModel,
+    });
+    this.artifactStore.syncTaskSnapshot(updated);
+    return updated;
+  }
+
+  public markFetchingContext(taskId: string, message = 'Resolving on-demand context pull'): TaskRecord {
+    const current = this.taskStore.getTaskOrThrow(taskId);
+    if (current.status === 'FETCHING_CONTEXT') {
+      return current;
+    }
+    const updated = this.taskStore.transitionTask(taskId, 'FETCHING_CONTEXT', {
+      message,
+    });
+    this.artifactStore.syncTaskSnapshot(updated);
+    return updated;
+  }
+
+  public markResubmitting(taskId: string, message = 'Submitting follow-up context round'): TaskRecord {
+    const current = this.taskStore.getTaskOrThrow(taskId);
+    if (current.status === 'SUBMITTING') {
+      return current;
+    }
+    const updated = this.taskStore.transitionTask(taskId, 'SUBMITTING', {
+      message,
     });
     this.artifactStore.syncTaskSnapshot(updated);
     return updated;
@@ -356,12 +422,46 @@ export class TaskManager {
     }
   }
 
-  private loadPriorFileHashes(previousTaskId?: string): Map<string, string> | undefined {
+  public resolveRootThreadKey(taskId: string, previousTaskId: string | null): string {
+    const seen = new Set<string>([taskId]);
+    let currentId = taskId;
+    let prevId = previousTaskId;
+    while (prevId && !seen.has(prevId)) {
+      seen.add(prevId);
+      const parent = this.taskStore.getTask(prevId);
+      if (!parent) {
+        return prevId;
+      }
+      currentId = parent.id;
+      prevId = parent.previousTaskId;
+    }
+    return currentId;
+  }
+
+  private loadThreadContextLedger(
+    threadKey: string,
+    previousTaskId?: string,
+  ): Map<string, PriorLedgerEntry> | undefined {
     if (!previousTaskId) {
       return undefined;
     }
 
-    // Walk the full previousTaskId chain oldest -> newest so multi-turn follow-ups never re-send earlier files
+    const persisted = this.taskStore.getThreadLedger(threadKey);
+    if (persisted.size > 0) {
+      const result = new Map<string, PriorLedgerEntry>();
+      for (const [relPath, entry] of persisted) {
+        result.set(relPath, {
+          relativePath: entry.relativePath,
+          fidelity: entry.fidelity,
+          intervals: entry.intervals,
+          contentSha256: entry.contentSha256,
+          snapshotText: entry.snapshotText,
+        });
+      }
+      return result;
+    }
+
+    // Backward-compatible fallback for legacy pre-Phase-2 tasks without SQLite ledger rows
     const chain: TaskRecord[] = [];
     const seen = new Set<string>();
     let cursorId: string | null = previousTaskId;
@@ -379,7 +479,7 @@ export class TaskManager {
       return undefined;
     }
 
-    const hashes = new Map<string, string>();
+    const legacyLedger = new Map<string, PriorLedgerEntry>();
     for (const prior of chain.reverse()) {
       if (!prior.contextManifestPath || !fs.existsSync(prior.contextManifestPath)) {
         continue;
@@ -390,14 +490,20 @@ export class TaskManager {
         ) as ContextManifest;
         for (const entry of manifest.files) {
           if (entry.sha256) {
-            hashes.set(entry.relativePath, entry.sha256);
+            legacyLedger.set(entry.relativePath, {
+              relativePath: entry.relativePath,
+              fidelity: entry.sliced ? 'sliced' : 'full',
+              intervals: entry.lineCount > 0 ? [[1, entry.lineCount]] : [],
+              contentSha256: entry.sha256,
+              snapshotText: null,
+            });
           }
         }
       } catch {
         // Ignore malformed manifest and continue accumulating earlier/later turns
       }
     }
-    return hashes.size > 0 ? hashes : undefined;
+    return legacyLedger.size > 0 ? legacyLedger : undefined;
   }
 }
 
@@ -418,6 +524,13 @@ function buildDelegationPrompt(taskType: TaskType, description: string): string 
     '',
     description.trim(),
   ].join('\n');
+}
+
+function capLedgerSnapshot(content: string | null): string | null {
+  if (content === null) {
+    return null;
+  }
+  return Buffer.byteLength(content, 'utf8') <= MAX_LEDGER_SNAPSHOT_BYTES ? content : null;
 }
 
 function computeSubmissionHash(payload: Record<string, unknown>): string {

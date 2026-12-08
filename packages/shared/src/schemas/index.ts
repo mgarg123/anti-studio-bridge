@@ -42,7 +42,44 @@ export const SetSettingsInputSchema = z.object({
   applyImmediately: z.boolean().optional(),
 });
 
-export const ContextModeSchema = z.enum(['auto', 'full', 'delta', 'none']);
+export const ContextModeSchema = z.enum(['auto', 'tiered', 'explore_first', 'full', 'delta', 'none']);
+
+export const ContextPullItemSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('lines'),
+    path: z.string().min(1).max(500),
+    startLine: z.number().int().positive(),
+    endLine: z.number().int().positive(),
+  }),
+  z.object({
+    kind: z.literal('symbol'),
+    path: z.string().min(1).max(500),
+    symbol: z.string().min(1).max(200),
+  }),
+  z.object({
+    kind: z.literal('file'),
+    path: z.string().min(1).max(500),
+    mode: z.enum(['skeleton', 'full']).default('full'),
+  }),
+  z.object({
+    kind: z.literal('search'),
+    query: z.string().min(2).max(200),
+    glob: z.string().max(200).optional(),
+    maxResults: z.number().int().min(1).max(25).default(12),
+  }),
+  z.object({
+    kind: z.literal('references'),
+    symbol: z.string().min(1).max(200),
+    path: z.string().max(500).optional(),
+  }),
+]);
+export type ContextPullItem = z.infer<typeof ContextPullItemSchema>;
+
+export const ContextPullRequestSchema = z.object({
+  reason: z.string().min(1).max(1000),
+  requests: z.array(ContextPullItemSchema).min(1).max(12),
+});
+export type ContextPullRequest = z.infer<typeof ContextPullRequestSchema>;
 
 export const PrepareTaskInputSchema = z.object({
   task_description: z
@@ -67,7 +104,7 @@ export const PrepareTaskInputSchema = z.object({
     .optional()
     .describe('Optional prior task ID to link the thread and skip re-sending unchanged files in follow-up tasks.'),
   context_mode: ContextModeSchema.default('auto').describe(
-    'Context bundling mode: "auto" (delta when previous_task_id is set, full otherwise), "full" (bundle repo context), "delta" (only modified or explicitly included files, no repo padding), or "none" (prompt only, zero repo files).',
+    'Context bundling mode: "auto" (delta when previous_task_id is set, full/tiered otherwise), "tiered", "explore_first", "full", "delta" (only modified or explicitly included files, no repo padding), or "none" (prompt only, zero repo files).',
   ),
   slice_large_files: z
     .boolean()
@@ -81,6 +118,18 @@ export const PrepareTaskInputSchema = z.object({
     .boolean()
     .default(false)
     .describe('Automatically apply deterministic preset/profile/budget routing for this task.'),
+  max_pull_rounds: z
+    .number()
+    .int()
+    .min(0)
+    .max(4)
+    .default(2)
+    .describe('Maximum autonomous context pull rounds AI Studio may perform before finalizing (0 disables).'),
+  focus_symbols: z
+    .array(z.string().min(1).max(200))
+    .max(30)
+    .optional()
+    .describe('Optional symbol names or identifiers to prioritize during context ranking and slicing.'),
   title: z.string().min(1).max(200).optional(),
 });
 
@@ -101,6 +150,13 @@ export const SubmitTaskInputSchema = z.object({
     .url()
     .optional()
     .describe('Optional AI Studio chat URL (https://aistudio.google.com/prompts/...) to resume directly.'),
+  max_pull_rounds: z
+    .number()
+    .int()
+    .min(0)
+    .max(4)
+    .optional()
+    .describe('Override maximum autonomous context pull rounds for this submission (0 disables).'),
 });
 
 export const TaskIdInputSchema = z.object({

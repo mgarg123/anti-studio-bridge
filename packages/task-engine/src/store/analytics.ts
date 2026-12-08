@@ -1,4 +1,8 @@
 import type { TaskStore } from './sqlite.js';
+import {
+  computeContextEfficiencyMetrics,
+  type ContextEfficiencyMetrics,
+} from './context-efficiency.js';
 
 export interface ModelUsageStat {
   model: string;
@@ -13,6 +17,7 @@ export interface AnalyticsReport {
   byTaskType: Record<string, number>;
   byModel: ModelUsageStat[];
   errorsByCode: Record<string, number>;
+  contextEfficiency: ContextEfficiencyMetrics;
   quotaOptimization: {
     tokenCountNote: 'estimated';
     totalEstimatedPromptTokensOffloaded: number;
@@ -116,6 +121,7 @@ export function buildAnalyticsReport(
         totalFullResponseTokensEstimated - totalCompactReturnedTokensEstimated,
       ),
     },
+    contextEfficiency: computeContextEfficiencyMetrics(rows),
     generatedAt: new Date().toISOString(),
   };
 }

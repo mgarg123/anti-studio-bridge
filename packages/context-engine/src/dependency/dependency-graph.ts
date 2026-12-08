@@ -1,4 +1,5 @@
 import path from 'node:path';
+import type { FileOutline } from '../ast/types.js';
 import type { ScannedFile } from '../scanner/repo-scanner.js';
 import { analyzeTypeScriptAst, isTsJsExtension } from './ts-ast.js';
 
@@ -7,6 +8,8 @@ export interface DependencyGraph {
   importedBy: Map<string, string[]>;
   exportedSymbols: Map<string, string[]>;
   pairedTests: Map<string, string[]>;
+  outlines?: Map<string, FileOutline>;
+  centrality?: Map<string, number>;
 }
 
 const JS_IMPORT_RE =

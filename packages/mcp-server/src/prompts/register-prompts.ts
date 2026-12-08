@@ -20,8 +20,8 @@ export function registerAiStudioPrompts(server: McpServer): void {
             type: 'text' as const,
             text: [
               `Use Anti-Studio Bridge to review "${focus}" in repository ${repository_root}:`,
-              '1. Call anti_studio_prepare_task with task_type="code_review", auto_route=true, repository_root, and task_description.',
-              '2. Call anti_studio_submit_task with the returned task_id.',
+              '1. Call anti_studio_prepare_task with task_type="code_review", auto_route=true, repository_root, task_description, optional focus_symbols (or context_mode="explore_first" for large unfamiliar repos/revamps).',
+              '2. Call anti_studio_submit_task with the returned task_id (autonomous context pull rounds will fetch any missing symbols/files automatically).',
               '3. Inspect the compact result and summarize critical findings without reading all repository files yourself.',
             ].join('\n'),
           },
@@ -48,8 +48,8 @@ export function registerAiStudioPrompts(server: McpServer): void {
             type: 'text' as const,
             text: [
               `Use Anti-Studio Bridge to implement "${feature}" in repository ${repository_root}:`,
-              '1. Call anti_studio_prepare_task with task_type="code_generation", auto_route=true, repository_root, and task_description.',
-              '2. Call anti_studio_submit_task with task_id.',
+              '1. Call anti_studio_prepare_task with task_type="code_generation", auto_route=true, repository_root, task_description, and optional focus_symbols for target classes/functions.',
+              '2. Call anti_studio_submit_task with task_id (autonomous context pull rounds will resolve any needed neighbor implementations).',
               '3. Call anti_studio_preview_patch to validate the generated unified diff.',
               '4. Present the preview to the user and only call anti_studio_apply_patch(approved=true) after explicit approval, then run anti_studio_verify_patch.',
             ].join('\n'),
@@ -77,8 +77,8 @@ export function registerAiStudioPrompts(server: McpServer): void {
             type: 'text' as const,
             text: [
               `Use Anti-Studio Bridge to debug "${symptom}" in repository ${repository_root}:`,
-              '1. Call anti_studio_prepare_task with task_type="debugging", auto_route=true, repository_root, and symptom details.',
-              '2. Call anti_studio_submit_task and review the root-cause analysis.',
+              '1. Call anti_studio_prepare_task with task_type="debugging", auto_route=true, repository_root, full error/stack trace in task_description, and optional focus_symbols.',
+              '2. Call anti_studio_submit_task (AI Studio can pull extra callers/symbols on demand) and review the root-cause analysis.',
               '3. If a diff was produced, validate with anti_studio_preview_patch before requesting approval to apply.',
             ].join('\n'),
           },

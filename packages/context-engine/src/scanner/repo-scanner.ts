@@ -8,6 +8,7 @@ export interface ScannedFile {
   absolutePath: string;
   extension: string;
   byteSize: number;
+  mtimeMs?: number;
   lineCount: number;
   content: string;
   isTestFile: boolean;

@@ -81,7 +81,8 @@ export async function shutdownRuntime(runtime: AiStudioRuntimeContext): Promise<
         (task.status === 'READY' ||
           task.status === 'SUBMITTING' ||
           task.status === 'THINKING' ||
-          task.status === 'GENERATING')
+          task.status === 'GENERATING' ||
+          task.status === 'FETCHING_CONTEXT')
       ) {
         runtime.taskManager.cancelTask(taskId, 'MCP server shut down cleanly');
       }

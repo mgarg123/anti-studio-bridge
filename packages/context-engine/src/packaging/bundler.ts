@@ -6,10 +6,39 @@ import {
   redactSensitiveText,
 } from '@anti-studio-bridge/shared';
 import { buildDependencyGraph } from '../dependency/dependency-graph.js';
-import { formatNumberedLines, sliceLargeSourceFile } from '../dependency/ts-ast.js';
+import {
+  analyzeTypeScriptAst,
+  formatNumberedLines,
+  isTsJsExtension,
+  sliceLargeSourceFile,
+} from '../dependency/ts-ast.js';
+import {
+  type LineIntervalTuple,
+  computeUnifiedDiffDelta,
+  mergeIntervals,
+  subtractIntervals,
+} from './diff-delta.js';
 import { type RankedFile, extractKeywords, rankFiles } from '../discovery/ranker.js';
 import { PathFilter, loadExclusionsConfig, normalizeRelPath } from '../filtering/exclusions.js';
 import { RepositoryScanner } from '../scanner/repo-scanner.js';
+
+export type DeliveredFidelity = 'index' | 'skeleton' | 'sliced' | 'full';
+
+export interface PriorLedgerEntry {
+  relativePath: string;
+  fidelity: DeliveredFidelity;
+  intervals: LineIntervalTuple[];
+  contentSha256: string;
+  snapshotText: string | null;
+}
+
+export interface DeliveredContextRecord {
+  relativePath: string;
+  fidelity: DeliveredFidelity;
+  intervals: LineIntervalTuple[];
+  contentSha256: string;
+  snapshotText: string | null;
+}
 
 export interface BuildContextBundleInput {
   repositoryRoot: string;
@@ -24,12 +53,16 @@ export interface BuildContextBundleInput {
   strictIncludedOnly?: boolean;
   deltaOnly?: boolean;
   previousFileHashes?: Map<string, string>;
+  previousLedger?: Map<string, PriorLedgerEntry>;
+  fileFidelityOverrides?: Map<string, 'skeleton' | 'full'>;
 }
 
 export interface ContextBundleResult {
   promptText: string;
   manifest: ContextManifest;
   summaryMarkdown: string;
+  deliveredRecords: DeliveredContextRecord[];
+  estimatedTokensSaved: number;
 }
 
 const DEFAULT_MAX_FILES_IN_BUNDLE = 35;
@@ -74,13 +107,20 @@ export class ContextEngine {
     const preambleTokens = estimateTokens(basePromptHeader);
     const remainingBudget = Math.max(256, input.budgetTokens - preambleTokens - 120);
 
+    const hasPriorContext =
+      (input.previousLedger && input.previousLedger.size > 0) ||
+      Boolean(input.previousFileHashes && input.previousFileHashes.size > 0);
     const relevantCandidates = ranked.filter((r) => r.score >= 12);
     let candidatePool: RankedFile[];
-    if (input.deltaOnly && input.previousFileHashes) {
+    if (input.deltaOnly && hasPriorContext) {
       candidatePool =
         explicitSet.size > 0
           ? ranked.filter((r) => explicitSet.has(r.file.relativePath))
-          : ranked.filter((r) => input.previousFileHashes!.has(r.file.relativePath));
+          : ranked.filter(
+              (r) =>
+                Boolean(input.previousLedger?.has(r.file.relativePath)) ||
+                Boolean(input.previousFileHashes?.has(r.file.relativePath)),
+            );
     } else if (input.strictIncludedOnly && explicitSet.size > 0) {
       candidatePool = ranked.filter((r) => explicitSet.has(r.file.relativePath));
     } else {
@@ -97,10 +137,12 @@ export class ContextEngine {
     }
 
     const selectedEntries: ContextFileEntry[] = [];
+    const deliveredRecords: DeliveredContextRecord[] = [];
     const formattedFileBlocks: string[] = [];
     const unchangedOmitted: string[] = [];
     let usedContextTokens = 0;
     let skippedForBudget = 0;
+    let estimatedTokensSaved = 0;
 
     for (const candidate of candidatePool) {
       if (selectedEntries.length >= maxFiles) {
@@ -114,35 +156,196 @@ export class ContextEngine {
       }
 
       const sha256 = crypto.createHash('sha256').update(sanitizedContent).digest('hex');
-      if (input.previousFileHashes?.get(candidate.file.relativePath) === sha256) {
+      const isExplicit = explicitSet.has(candidate.file.relativePath);
+      const fidelityOverride = input.fileFidelityOverrides?.get(candidate.file.relativePath);
+      const priorLedger = input.previousLedger?.get(candidate.file.relativePath);
+      const fullBlockTokens = estimateTokens(
+        formatFileBlock(
+          candidate.file.relativePath,
+          candidate.file.lineCount,
+          formatNumberedContent(sanitizedContent),
+        ),
+      );
+
+      // 1. Ledger-aware deduplication, skeleton->full upgrade, interval skipping, and diff-based delta
+      if (priorLedger) {
+        if (priorLedger.contentSha256 === sha256) {
+          if (priorLedger.fidelity === 'full') {
+            unchangedOmitted.push(candidate.file.relativePath);
+            estimatedTokensSaved += fullBlockTokens;
+            continue;
+          }
+          // Unchanged skeleton/index: skip in passive delta unless explicitly requested for upgrade
+          if ((priorLedger.fidelity === 'skeleton' || priorLedger.fidelity === 'index') && !isExplicit && fidelityOverride !== 'full') {
+            unchangedOmitted.push(candidate.file.relativePath);
+            continue;
+          }
+        } else if (
+          priorLedger.fidelity === 'full' &&
+          priorLedger.snapshotText !== null &&
+          fidelityOverride !== 'skeleton'
+        ) {
+          // Previously delivered in full and now modified on disk -> emit compact unified diff delta
+          const delta = computeUnifiedDiffDelta({
+            relativePath: candidate.file.relativePath,
+            previousContent: priorLedger.snapshotText,
+            currentContent: sanitizedContent,
+            maxChangeRatio: 0.5,
+          });
+          if (delta.kind === 'unchanged') {
+            unchangedOmitted.push(candidate.file.relativePath);
+            estimatedTokensSaved += fullBlockTokens;
+            continue;
+          }
+          if (delta.kind === 'diff') {
+            const diffBlock = formatDiffBlock(
+              candidate.file.relativePath,
+              candidate.file.lineCount,
+              delta.diffText,
+              delta.addedLines,
+              delta.removedLines,
+            );
+            const diffTokens = estimateTokens(diffBlock);
+            const baseReason = candidate.reasons.join('; ') || 'repository context';
+            const reason = `${baseReason} (unified diff delta +${delta.addedLines}/-${delta.removedLines})`;
+            const summaryLineOverhead = estimateTokens(
+              `- \`${candidate.file.relativePath}\` (${candidate.file.lineCount} lines, ~${diffTokens} est. tokens — ${reason})\n`,
+            );
+            if (usedContextTokens + diffTokens + summaryLineOverhead <= remainingBudget) {
+              usedContextTokens += diffTokens + summaryLineOverhead;
+              estimatedTokensSaved += Math.max(0, fullBlockTokens - diffTokens);
+              selectedEntries.push({
+                relativePath: candidate.file.relativePath,
+                lineCount: candidate.file.lineCount,
+                byteSize: candidate.file.byteSize,
+                estimatedTokens: diffTokens,
+                reason,
+                sliced: true,
+                keptLines: delta.addedLines + delta.removedLines,
+                sha256,
+              });
+              deliveredRecords.push({
+                relativePath: candidate.file.relativePath,
+                fidelity: 'full',
+                intervals: candidate.file.lineCount > 0 ? [[1, candidate.file.lineCount]] : [],
+                contentSha256: sha256,
+                snapshotText: sanitizedContent,
+              });
+              formattedFileBlocks.push(diffBlock);
+              continue;
+            }
+          }
+        }
+      } else if (input.previousFileHashes?.get(candidate.file.relativePath) === sha256) {
         unchangedOmitted.push(candidate.file.relativePath);
+        estimatedTokensSaved += fullBlockTokens;
         continue;
       }
 
-      const isExplicit = explicitSet.has(candidate.file.relativePath);
-      const slicedResult =
-        allowSlicing && !isExplicit
-          ? sliceLargeSourceFile({
-              filePath: candidate.file.relativePath,
-              extension: candidate.file.extension,
-              content: sanitizedContent,
-              keywords,
-            })
-          : {
-              formattedContent: formatNumberedContent(sanitizedContent),
-              keptLines: candidate.file.lineCount,
-              totalLines: candidate.file.lineCount,
-              wasSliced: false,
-            };
+      // 2. Explicit skeleton fidelity override
+      if (fidelityOverride === 'skeleton') {
+        const skeletonContent = buildCompactFileSkeleton(
+          candidate.file.relativePath,
+          candidate.file.extension,
+          sanitizedContent,
+        );
+        const skeletonLines = skeletonContent.split('\n').length;
+        const block = formatFileBlock(
+          candidate.file.relativePath,
+          candidate.file.lineCount,
+          skeletonContent,
+          'SKELETON',
+        );
+        const blockTokens = estimateTokens(block);
+        const baseReason = candidate.reasons.join('; ') || 'repository context';
+        const reason = `${baseReason} [skeleton ${skeletonLines}/${candidate.file.lineCount} lines]`;
+        const summaryLineOverhead = estimateTokens(
+          `- \`${candidate.file.relativePath}\` (${candidate.file.lineCount} lines, ~${blockTokens} est. tokens — ${reason})\n`,
+        );
+        if (usedContextTokens + blockTokens + summaryLineOverhead <= remainingBudget) {
+          usedContextTokens += blockTokens + summaryLineOverhead;
+          estimatedTokensSaved += Math.max(0, fullBlockTokens - blockTokens);
+          selectedEntries.push({
+            relativePath: candidate.file.relativePath,
+            lineCount: candidate.file.lineCount,
+            byteSize: candidate.file.byteSize,
+            estimatedTokens: blockTokens,
+            reason,
+            sliced: true,
+            keptLines: skeletonLines,
+            sha256,
+          });
+          deliveredRecords.push({
+            relativePath: candidate.file.relativePath,
+            fidelity: 'skeleton',
+            intervals: [],
+            contentSha256: sha256,
+            snapshotText: null,
+          });
+          formattedFileBlocks.push(block);
+          continue;
+        }
+      }
+
+      // 3. Standard full or AST-sliced delivery (with unchanged-interval skipping for previously sliced files)
+      const shouldSlice =
+        allowSlicing &&
+        fidelityOverride !== 'full' &&
+        (!isExplicit || (priorLedger?.fidelity === 'sliced' && priorLedger.contentSha256 === sha256));
+
+      const slicedResult = shouldSlice
+        ? sliceLargeSourceFile({
+            filePath: candidate.file.relativePath,
+            extension: candidate.file.extension,
+            content: sanitizedContent,
+            keywords,
+          })
+        : {
+            formattedContent: formatNumberedContent(sanitizedContent),
+            keptLines: candidate.file.lineCount,
+            totalLines: candidate.file.lineCount,
+            wasSliced: false,
+          };
+
+      let formattedContent = slicedResult.formattedContent;
+      let wasSliced = slicedResult.wasSliced;
+      let keptLines = slicedResult.keptLines;
+      let deliveredIntervals: LineIntervalTuple[] = wasSliced
+        ? extractIntervalsFromFormatted(formattedContent)
+        : candidate.file.lineCount > 0
+          ? [[1, candidate.file.lineCount]]
+          : [];
+
+      // Subtract already-sent intervals when the file is unchanged and was previously sliced
+      if (
+        priorLedger &&
+        priorLedger.contentSha256 === sha256 &&
+        priorLedger.fidelity === 'sliced' &&
+        priorLedger.intervals.length > 0
+      ) {
+        const unseenIntervals = subtractIntervals(deliveredIntervals, priorLedger.intervals);
+        if (unseenIntervals.length === 0) {
+          unchangedOmitted.push(candidate.file.relativePath);
+          estimatedTokensSaved += estimateTokens(formattedContent);
+          continue;
+        }
+        const rawLines = sanitizedContent.split(/\r?\n/);
+        formattedContent = formatSelectedIntervals(
+          rawLines,
+          unseenIntervals,
+          priorLedger.intervals,
+        );
+        keptLines = unseenIntervals.reduce((sum, [s, e]) => sum + (e - s + 1), 0);
+        wasSliced = true;
+        deliveredIntervals = mergeIntervals([...priorLedger.intervals, ...unseenIntervals], 1);
+      }
 
       let block = formatFileBlock(
         candidate.file.relativePath,
         candidate.file.lineCount,
-        slicedResult.formattedContent,
+        formattedContent,
       );
       let blockTokens = estimateTokens(block);
-      let wasSliced = slicedResult.wasSliced;
-      let keptLines = slicedResult.keptLines;
 
       // If an explicitly included large file won't fit full, try AST slicing before dropping
       if (
@@ -158,14 +361,16 @@ export class ContextEngine {
           keywords,
         });
         if (slicedExplicit.wasSliced) {
+          formattedContent = slicedExplicit.formattedContent;
           block = formatFileBlock(
             candidate.file.relativePath,
             candidate.file.lineCount,
-            slicedExplicit.formattedContent,
+            formattedContent,
           );
           blockTokens = estimateTokens(block);
           wasSliced = true;
           keptLines = slicedExplicit.keptLines;
+          deliveredIntervals = extractIntervalsFromFormatted(formattedContent);
         }
       }
 
@@ -178,8 +383,17 @@ export class ContextEngine {
         `- \`${candidate.file.relativePath}\` (${candidate.file.lineCount} lines, ~${blockTokens} est. tokens — ${reason})\n`,
       );
 
+      const coversWholeFile =
+        !wasSliced ||
+        (deliveredIntervals.length === 1 &&
+          deliveredIntervals[0]![0] === 1 &&
+          deliveredIntervals[0]![1] >= candidate.file.lineCount);
+
       if (usedContextTokens + blockTokens + summaryLineOverhead <= remainingBudget) {
         usedContextTokens += blockTokens + summaryLineOverhead;
+        if (wasSliced) {
+          estimatedTokensSaved += Math.max(0, fullBlockTokens - blockTokens);
+        }
         selectedEntries.push({
           relativePath: candidate.file.relativePath,
           lineCount: candidate.file.lineCount,
@@ -189,10 +403,17 @@ export class ContextEngine {
           ...(wasSliced ? { sliced: true, keptLines } : {}),
           sha256,
         });
+        deliveredRecords.push({
+          relativePath: candidate.file.relativePath,
+          fidelity: coversWholeFile ? 'full' : 'sliced',
+          intervals: deliveredIntervals,
+          contentSha256: sha256,
+          snapshotText: coversWholeFile ? sanitizedContent : null,
+        });
         formattedFileBlocks.push(block);
       } else if (selectedEntries.length === 0 && remainingBudget >= 500) {
         const maxChars = (remainingBudget - 80) * 4;
-        const lines = slicedResult.formattedContent.split('\n');
+        const lines = formattedContent.split('\n');
         const keptPrefix: string[] = [];
         let accChars = 0;
         for (const line of lines) {
@@ -218,6 +439,13 @@ export class ContextEngine {
           sliced: true,
           keptLines: keptPrefix.length,
           sha256,
+        });
+        deliveredRecords.push({
+          relativePath: candidate.file.relativePath,
+          fidelity: 'sliced',
+          intervals: keptPrefix.length > 0 ? [[1, keptPrefix.length]] : [],
+          contentSha256: sha256,
+          snapshotText: null,
         });
         formattedFileBlocks.push(truncBlock);
         warnings.push(`Truncated ${candidate.file.relativePath} at line ${keptPrefix.length} to fit context budget.`);
@@ -272,6 +500,8 @@ export class ContextEngine {
       promptText,
       manifest,
       summaryMarkdown,
+      deliveredRecords,
+      estimatedTokensSaved,
     };
   }
 }
@@ -312,13 +542,133 @@ function buildPromptPreamble(taskType: TaskType, description: string): string {
   ].join('\n');
 }
 
-function formatFileBlock(relativePath: string, lineCount: number, numberedContent: string): string {
+function formatFileBlock(
+  relativePath: string,
+  lineCount: number,
+  numberedContent: string,
+  tierLabel?: string,
+): string {
+  const suffix = tierLabel ? ` [${tierLabel}]` : '';
   return [
-    `### File: \`${relativePath}\` (${lineCount} lines)`,
+    `### File: \`${relativePath}\` (${lineCount} lines)${suffix}`,
     '```',
     numberedContent,
     '```',
   ].join('\n');
+}
+
+function formatDiffBlock(
+  relativePath: string,
+  lineCount: number,
+  diffText: string,
+  addedLines: number,
+  removedLines: number,
+): string {
+  return [
+    `### File Updated Since Prior Turn: \`${relativePath}\` (${lineCount} lines, +${addedLines}/-${removedLines} diff delta)`,
+    '```diff',
+    diffText,
+    '```',
+  ].join('\n');
+}
+
+function buildCompactFileSkeleton(
+  relativePath: string,
+  extension: string,
+  content: string,
+): string {
+  const lines = content.split(/\r?\n/);
+  const out: string[] = [`// [SKELETON] ${relativePath} (${lines.length} lines)`];
+
+  if (isTsJsExtension(extension)) {
+    try {
+      const ast = analyzeTypeScriptAst(relativePath, content);
+      if (ast.imports.length > 0) {
+        out.push(`// Imports: ${ast.imports.slice(0, 12).join(', ')}`);
+      }
+      for (const range of ast.ranges) {
+        if (range.kind === 'import') {
+          continue;
+        }
+        const headerLine = (lines[range.startLine - 1] ?? '').trim().replace(/\s*\{\s*$/, '');
+        const span = Math.max(1, range.endLine - range.startLine + 1);
+        out.push(`${headerLine || range.name} // L${range.startLine}-L${range.endLine} (${span}L)`);
+      }
+      if (out.length > 1) {
+        return out.join('\n');
+      }
+    } catch {
+      // Fall through to generic head preview
+    }
+  }
+
+  const previewCount = Math.min(12, lines.length);
+  for (let i = 0; i < previewCount; i++) {
+    out.push(`${i + 1}: ${lines[i] ?? ''}`);
+  }
+  if (lines.length > previewCount) {
+    out.push(`// ... [L${previewCount + 1}-L${lines.length} omitted]`);
+  }
+  return out.join('\n');
+}
+
+function extractIntervalsFromFormatted(formattedContent: string): LineIntervalTuple[] {
+  const rawLines = formattedContent.split('\n');
+  const lineNums: number[] = [];
+  for (const line of rawLines) {
+    const m = /^\s*(\d+)(?::\s|\|)/.exec(line);
+    if (m?.[1]) {
+      const n = Number(m[1]);
+      if (Number.isInteger(n) && n > 0) {
+        lineNums.push(n);
+      }
+    }
+  }
+  if (lineNums.length === 0) {
+    return [];
+  }
+  const tuples: LineIntervalTuple[] = lineNums.map((n) => [n, n]);
+  return mergeIntervals(tuples, 0);
+}
+
+function formatSelectedIntervals(
+  lines: string[],
+  intervalsToEmit: LineIntervalTuple[],
+  alreadySentIntervals: LineIntervalTuple[],
+): string {
+  const totalLines = lines.length;
+  const width = String(totalLines).length;
+  const sorted = mergeIntervals(intervalsToEmit, 1);
+  const sentSet = mergeIntervals(alreadySentIntervals, 0);
+  const out: string[] = [];
+  let cursor = 1;
+
+  const describesSentGap = (start: number, end: number): boolean =>
+    sentSet.some(([s, e]) => s <= end && e >= start);
+
+  for (const [start, end] of sorted) {
+    if (start > cursor) {
+      const label = describesSentGap(cursor, start - 1)
+        ? `// ... [lines ${cursor}-${start - 1} already sent in prior turn or omitted]`
+        : `// ... [omitted lines ${cursor}-${start - 1} of ${totalLines}]`;
+      out.push(label);
+    }
+    const clampedStart = Math.max(1, start);
+    const clampedEnd = Math.min(totalLines, end);
+    for (let ln = clampedStart; ln <= clampedEnd; ln++) {
+      out.push(`${String(ln).padStart(width, ' ')}: ${lines[ln - 1] ?? ''}`);
+    }
+    cursor = clampedEnd + 1;
+  }
+
+  if (cursor <= totalLines) {
+    const label = describesSentGap(cursor, totalLines)
+      ? `// ... [lines ${cursor}-${totalLines} already sent in prior turn or omitted]`
+      : `// ... [omitted lines ${cursor}-${totalLines} of ${totalLines}]`;
+    out.push(label);
+  }
+
+  return out.join('\n');
 }
 
 function buildCompactRepoMap(

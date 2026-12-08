@@ -1,5 +1,5 @@
 {
-  "lastDiscoveredAt": "2026-12-06T18:52:28.094Z",
+  "lastDiscoveredAt": "2026-12-08T16:42:18.764Z",
   "discoveredModels": [
     {
       "name": "Gemini 4 Neon",
@@ -65,6 +65,12 @@
       "name": "Gemini 3 Flash Preview",
       "identifier": "gemini-3-flash-preview",
       "description": "Our legacy Flash model, providing baseline speed and intelligence.",
+      "selected": false
+    },
+    {
+      "name": "Nano Banana 3",
+      "identifier": "gemini-nano-banana-3",
+      "description": "Gemini Nano Banana 3 Next-generation image generation and precision editing model with native alpha transparency, layer decomposition, object segmentation, and enhanced spatial control. Text • Input: $1.50 / Output: $7.5",
       "selected": false
     },
     {

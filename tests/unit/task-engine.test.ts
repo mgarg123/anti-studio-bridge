@@ -10,6 +10,7 @@ import {
   TaskManager,
   TaskStore,
   buildAnalyticsReport,
+  computeContextEfficiencyMetrics,
   deleteTaskAndArtifacts,
   pruneOldTasks,
 } from '@anti-studio-bridge/task-engine';
@@ -561,5 +562,231 @@ describe('task-engine', () => {
       contextMode: 'none',
     });
     expect(promptOnly.manifest.files).toHaveLength(0);
+  });
+
+  it('upgrades skeleton on Turn 1 to full content on Turn 2 via ThreadContextLedger', () => {
+    const repoRoot = path.resolve(process.cwd());
+    const { tmpDir, paths } = createTempPaths(repoRoot);
+    const sampleRepo = path.join(tmpDir, 'repo-skeleton');
+    fs.mkdirSync(path.join(sampleRepo, 'src'), { recursive: true });
+    fs.writeFileSync(
+      path.join(sampleRepo, 'src', 'service.ts'),
+      [
+        'export class BillingService {',
+        '  public calculateInvoice(amount: number): number {',
+        '    const secretFormula = amount * 1.18 + 42;',
+        '    return Math.round(secretFormula);',
+        '  }',
+        '}',
+      ].join('\n'),
+    );
+
+    const taskStore = new TaskStore(paths.databasePath);
+    const artifactStore = new TaskArtifactStore(paths);
+    const settingsStore = new SettingsStore(paths, taskStore);
+    const manager = new TaskManager(taskStore, artifactStore, settingsStore);
+
+    cleanups.push(() => {
+      taskStore.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    });
+
+    // Turn 1: deliver src/service.ts as skeleton only
+    const t1 = manager.prepareTask({
+      taskDescription: 'Review BillingService architecture',
+      taskType: 'architecture_review',
+      repositoryRoot: sampleRepo,
+      includedFiles: ['src/service.ts'],
+      strictIncludedOnly: true,
+      fileFidelityOverrides: new Map([['src/service.ts', 'skeleton']]),
+    });
+    const p1 = artifactStore.readPrompt(t1.task);
+    expect(p1).toContain('[SKELETON]');
+    expect(p1).not.toContain('secretFormula');
+    const ledgerAfterT1 = taskStore.getThreadLedger(t1.task.id);
+    expect(ledgerAfterT1.get('src/service.ts')?.fidelity).toBe('skeleton');
+    expect(ledgerAfterT1.get('src/service.ts')?.intervals).toEqual([]);
+
+    // Turn 2: explicitly include src/service.ts to upgrade skeleton -> full despite unchanged hash
+    const t2 = manager.prepareTask({
+      taskDescription: 'Now inspect calculateInvoice implementation in BillingService',
+      taskType: 'debugging',
+      repositoryRoot: sampleRepo,
+      previousTaskId: t1.task.id,
+      includedFiles: ['src/service.ts'],
+      strictIncludedOnly: true,
+    });
+    expect(t2.manifest.files.map((f) => f.relativePath)).toEqual(['src/service.ts']);
+    const p2 = artifactStore.readPrompt(t2.task);
+    expect(p2).toContain('secretFormula');
+    const ledgerAfterT2 = taskStore.getThreadLedger(t1.task.id);
+    expect(ledgerAfterT2.get('src/service.ts')?.fidelity).toBe('full');
+    expect(ledgerAfterT2.get('src/service.ts')?.snapshotText).toContain('secretFormula');
+  });
+
+  it('emits a compact unified diff delta on Turn 2 for a 3-line edit to a 400-line file and falls back on heavy rewrites', () => {
+    const repoRoot = path.resolve(process.cwd());
+    const { tmpDir, paths } = createTempPaths(repoRoot);
+    const sampleRepo = path.join(tmpDir, 'repo-diff-delta');
+    fs.mkdirSync(path.join(sampleRepo, 'src'), { recursive: true });
+    const bigFilePath = path.join(sampleRepo, 'src', 'large.ts');
+    const initialLines = Array.from(
+      { length: 400 },
+      (_, idx) => `export const value_${idx + 1} = ${idx + 1};`,
+    );
+    fs.writeFileSync(bigFilePath, `${initialLines.join('\n')}\n`);
+
+    const taskStore = new TaskStore(paths.databasePath);
+    const artifactStore = new TaskArtifactStore(paths);
+    const settingsStore = new SettingsStore(paths, taskStore);
+    const manager = new TaskManager(taskStore, artifactStore, settingsStore);
+
+    cleanups.push(() => {
+      taskStore.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    });
+
+    // Turn 1: full 400-line file
+    const t1 = manager.prepareTask({
+      taskDescription: 'Analyze large.ts constants',
+      taskType: 'code_review',
+      repositoryRoot: sampleRepo,
+      includedFiles: ['src/large.ts'],
+      strictIncludedOnly: true,
+      sliceLargeFiles: false,
+    });
+    expect(t1.manifest.files).toHaveLength(1);
+    const ledger1 = taskStore.getThreadLedger(t1.task.id);
+    expect(ledger1.get('src/large.ts')?.fidelity).toBe('full');
+    expect(ledger1.get('src/large.ts')?.snapshotText).toBeTruthy();
+
+    // Edit 3 lines around line 200
+    const editedLines = [...initialLines];
+    editedLines[198] = 'export const value_199 = 9999;';
+    editedLines[199] = 'export const value_200 = 8888;';
+    editedLines[200] = 'export const value_201 = 7777;';
+    fs.writeFileSync(bigFilePath, `${editedLines.join('\n')}\n`);
+
+    // Turn 2: delta mode emits unified diff instead of re-sending 400 lines
+    const t2 = manager.prepareTask({
+      taskDescription: 'Re-check updated values',
+      taskType: 'code_review',
+      repositoryRoot: sampleRepo,
+      previousTaskId: t1.task.id,
+    });
+    expect(t2.manifest.files).toHaveLength(1);
+    expect(t2.manifest.files[0]?.reason).toContain('unified diff delta +3/-3');
+    const p2 = artifactStore.readPrompt(t2.task);
+    expect(p2).toContain('```diff');
+    expect(p2).toContain('--- a/src/large.ts');
+    expect(p2).toContain('+export const value_200 = 8888;');
+    expect(p2).not.toContain('export const value_1 = 1;');
+    expect(t2.manifest.estimatedTokens).toBeLessThan(Math.floor(t1.manifest.estimatedTokens * 0.25));
+
+    const t2Telemetry = taskStore.listTelemetry().find((r) => r.taskId === t2.task.id);
+    expect(t2Telemetry?.estimatedTokensSaved).toBeGreaterThan(0);
+
+    // Turn 3: heavy rewrite (>50% lines changed) falls back to full content instead of oversized diff
+    const rewrittenLines = Array.from(
+      { length: 400 },
+      (_, idx) => `export const rewritten_metric_${idx + 1} = ${(idx + 1) * 10};`,
+    );
+    fs.writeFileSync(bigFilePath, `${rewrittenLines.join('\n')}\n`);
+    const t3 = manager.prepareTask({
+      taskDescription: 'Review rewritten file',
+      taskType: 'code_review',
+      repositoryRoot: sampleRepo,
+      previousTaskId: t2.task.id,
+      sliceLargeFiles: false,
+    });
+    const p3 = artifactStore.readPrompt(t3.task);
+    expect(p3).not.toContain('unified diff delta');
+    expect(p3).toContain('rewritten_metric_1');
+  });
+
+  it('skips already-sent intervals on unchanged sliced files and prunes orphaned ledger rows', () => {
+    const repoRoot = path.resolve(process.cwd());
+    const { tmpDir, paths } = createTempPaths(repoRoot);
+    const sampleRepo = path.join(tmpDir, 'repo-intervals');
+    fs.mkdirSync(path.join(sampleRepo, 'src'), { recursive: true });
+
+    const filler = (prefix: string, count: number): string[] =>
+      Array.from({ length: count }, (_, i) => `  const ${prefix}_${i} = ${i};`);
+
+    const multiContent = [
+      'export function alphaLedgerSync(input: string): string {',
+      ...filler('ledgerStep', 120),
+      '  return `${input}:${ledgerStep_0}`;',
+      '}',
+      '',
+      'export function betaCacheEvict(input: string): string {',
+      ...filler('cacheStep', 120),
+      '  return `${input}:${cacheStep_0}`;',
+      '}',
+      '',
+      'export function gammaAuditSweep(input: string): string {',
+      ...filler('auditStep', 120),
+      '  return `${input}:${auditStep_0}`;',
+      '}',
+    ].join('\n');
+    fs.writeFileSync(path.join(sampleRepo, 'src', 'multi.ts'), `${multiContent}\n`);
+
+    const taskStore = new TaskStore(paths.databasePath);
+    const artifactStore = new TaskArtifactStore(paths);
+    const settingsStore = new SettingsStore(paths, taskStore);
+    const manager = new TaskManager(taskStore, artifactStore, settingsStore);
+
+    cleanups.push(() => {
+      taskStore.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    });
+
+    // Turn 1: non-explicit sliced bundle focusing strictly on alphaLedgerSync
+    const t1 = manager.prepareTask({
+      taskDescription: 'Inspect alphaLedgerSync bug',
+      taskType: 'debugging',
+      repositoryRoot: sampleRepo,
+      sliceLargeFiles: true,
+    });
+    expect(t1.manifest.files[0]?.sliced).toBe(true);
+    const ledger1 = taskStore.getThreadLedger(t1.task.id);
+    const entry1 = ledger1.get('src/multi.ts');
+    expect(entry1?.fidelity).toBe('sliced');
+    expect(entry1?.intervals.length).toBeGreaterThan(0);
+
+    // Turn 2a: requesting the same alphaLedgerSync slice skips all unchanged intervals (0 files re-sent)
+    const t2Same = manager.prepareTask({
+      taskDescription: 'Re-verify alphaLedgerSync',
+      taskType: 'debugging',
+      repositoryRoot: sampleRepo,
+      previousTaskId: t1.task.id,
+      includedFiles: ['src/multi.ts'],
+      contextMode: 'delta',
+      sliceLargeFiles: true,
+    });
+    expect(t2Same.manifest.files).toHaveLength(0);
+
+    // Turn 2b: requesting unseen betaCacheEvict delivers only betaCacheEvict and skips alphaLedgerSync
+    const t2New = manager.prepareTask({
+      taskDescription: 'Now inspect betaCacheEvict',
+      taskType: 'debugging',
+      repositoryRoot: sampleRepo,
+      previousTaskId: t1.task.id,
+      includedFiles: ['src/multi.ts'],
+      contextMode: 'delta',
+      sliceLargeFiles: true,
+    });
+    expect(t2New.manifest.files).toHaveLength(1);
+    const p2New = artifactStore.readPrompt(t2New.task);
+    expect(p2New).toContain('betaCacheEvict');
+    expect(p2New).not.toContain('ledgerStep_50');
+    expect(p2New).toContain('already sent in prior turn');
+
+    // Deleting all tasks in the thread prunes orphaned ledger rows cleanly
+    deleteTaskAndArtifacts(taskStore, paths, t2Same.task.id);
+    deleteTaskAndArtifacts(taskStore, paths, t2New.task.id);
+    deleteTaskAndArtifacts(taskStore, paths, t1.task.id);
+    expect(taskStore.getThreadLedger(t1.task.id).size).toBe(0);
+    expect(taskStore.pruneOrphanedLedgerRows()).toBe(0);
   });
 });
