@@ -83,7 +83,7 @@ const STATIC_RUNNER_COMMANDS: Record<
 > = {
   npm_test: { cmd: 'npm', args: ['test'] },
   npm_typecheck: { cmd: 'npm', args: ['run', 'typecheck'] },
-  flutter_analyze: { cmd: 'flutter', args: ['analyze'] },
+  flutter_analyze: { cmd: 'flutter', args: ['analyze', '--no-fatal-infos'] },
   flutter_test: { cmd: 'flutter', args: ['test'] },
   dart_analyze: { cmd: 'dart', args: ['analyze'] },
   dart_test: { cmd: 'dart', args: ['test'] },

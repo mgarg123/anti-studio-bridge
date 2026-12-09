@@ -308,7 +308,7 @@ describe('patch-engine', () => {
     // Explicit allowlisted runners
     expect(resolveVerificationCommand(repoDir, 'flutter_analyze')).toEqual({
       cmd: 'flutter',
-      args: ['analyze'],
+      args: ['analyze', '--no-fatal-infos'],
     });
     expect(resolveVerificationCommand(repoDir, 'dart_analyze')).toEqual({
       cmd: 'dart',

@@ -357,13 +357,44 @@ export async function executeDelegateTask(
   };
   reqSignal?.addEventListener('abort', onClientAbort, { once: true });
 
+  const waitBudgetMs = Math.min(input.timeout_ms ?? 120_000, 120_000);
+  let timedOut = false;
+  let softTimer: ReturnType<typeof setTimeout> | null = null;
+
   try {
-    await queued.promise;
+    await Promise.race([
+      queued.promise,
+      new Promise<void>((resolve) => {
+        softTimer = setTimeout(() => {
+          timedOut = true;
+          resolve();
+        }, waitBudgetMs);
+        softTimer.unref?.();
+      }),
+    ]);
   } finally {
+    if (softTimer !== null) {
+      clearTimeout(softTimer);
+    }
     if (heartbeatTimer !== null) {
       clearInterval(heartbeatTimer);
     }
     reqSignal?.removeEventListener('abort', onClientAbort);
+  }
+
+  if (timedOut) {
+    queued.promise.catch(() => undefined);
+    const latest = ctx.taskStore.getTask(task.id);
+    return {
+      completed: false,
+      task_id: task.id,
+      status: latest?.status ?? 'GENERATING',
+      ...(routingDecision ? { autoRouting: routingDecision } : {}),
+      estimatedTokens: prepared.manifest.estimatedTokens,
+      selectedFilesCount: prepared.manifest.files.length,
+      message:
+        'Task is still running in AI Studio; call anti_studio_await_task to continue waiting without hitting the MCP client timeout.',
+    };
   }
 
   const completed = ctx.taskStore.getTaskOrThrow(task.id);
