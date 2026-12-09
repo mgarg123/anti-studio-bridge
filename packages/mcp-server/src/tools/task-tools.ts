@@ -75,6 +75,8 @@ function prepareTaskWithRouting(
     routingDecision = routeTaskDeterministically({
       taskType: input.task_type,
       taskDescription: input.task_description,
+      ...(input.included_files ? { includedFiles: input.included_files } : {}),
+      ...(input.focus_symbols ? { focusSymbols: input.focus_symbols } : {}),
     });
     const current = ctx.settingsStore.getSettings();
     ctx.settingsStore.updateSettings({

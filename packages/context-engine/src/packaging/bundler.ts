@@ -6,11 +6,11 @@ import {
   type TaskType,
   redactSensitiveText,
 } from '@anti-studio-bridge/shared';
+import { extractFileOutline } from '../ast/generic-extractor.js';
+import { renderFileSkeleton } from '../ast/skeletonizer.js';
 import { buildDependencyGraph } from '../dependency/dependency-graph.js';
 import {
-  analyzeTypeScriptAst,
   formatNumberedLines,
-  isTsJsExtension,
   sliceLargeSourceFile,
 } from '../dependency/ts-ast.js';
 import {
@@ -78,6 +78,10 @@ export interface ContextBundleResult {
 }
 
 const DEFAULT_MAX_FILES_IN_BUNDLE = 35;
+const TIERED_MAX_PRIMARY_FILES = 3;
+const TIERED_MAX_SKELETON_FILES = 10;
+const EXPLORE_FIRST_MAX_SKELETON_FILES = 10;
+const EXPLORE_FIRST_MAX_CONTEXT_TOKENS = 8_000;
 
 export function estimateTokens(text: string): number {
   return Math.max(1, Math.ceil(text.length / 4));
@@ -183,6 +187,11 @@ export class ContextEngine {
         : buildLightweightRepoMap(scanResult.files, ranked, input.budgetTokens);
     const repoMapTokens = repoMapSection ? estimateTokens(repoMapSection) : 0;
     const remainingBudget = Math.max(256, input.budgetTokens - preambleTokens - repoMapTokens - 120);
+    const isTieredMode = input.contextMode === 'tiered';
+    const isExploreFirstMode = input.contextMode === 'explore_first';
+    const effectiveContextBudget = isExploreFirstMode
+      ? Math.min(remainingBudget, EXPLORE_FIRST_MAX_CONTEXT_TOKENS)
+      : remainingBudget;
 
     const hasPriorContext =
       (input.previousLedger && input.previousLedger.size > 0) ||
@@ -213,6 +222,70 @@ export class ContextEngine {
       }
     }
 
+    const explicitOneHopSet = new Set<string>();
+    if ((isTieredMode || isExploreFirstMode) && explicitSet.size > 0 && !input.strictIncludedOnly) {
+      for (const expPath of explicitSet) {
+        for (const dep of graph.importsOf.get(expPath) ?? []) {
+          if (!explicitSet.has(dep)) explicitOneHopSet.add(dep);
+        }
+        for (const caller of graph.importedBy.get(expPath) ?? []) {
+          if (!explicitSet.has(caller)) explicitOneHopSet.add(caller);
+        }
+        for (const testPath of graph.pairedTests.get(expPath) ?? []) {
+          if (!explicitSet.has(testPath)) explicitOneHopSet.add(testPath);
+        }
+      }
+      if (explicitOneHopSet.size > 0) {
+        const poolPaths = new Set(candidatePool.map((r) => r.file.relativePath));
+        for (const r of ranked) {
+          if (explicitOneHopSet.has(r.file.relativePath) && !poolPaths.has(r.file.relativePath)) {
+            candidatePool.push(r);
+            poolPaths.add(r.file.relativePath);
+          }
+        }
+      }
+    }
+
+    const tieredPrimarySet = new Set<string>();
+    const tieredPrimaryOneHopSet = new Set<string>();
+    let topOrganicScore = 0;
+
+    if (isTieredMode) {
+      if (explicitSet.size > 0) {
+        for (const expPath of explicitSet) {
+          tieredPrimarySet.add(expPath);
+        }
+      } else {
+        const organicCandidates = candidatePool.filter((r) => !explicitSet.has(r.file.relativePath));
+        topOrganicScore = organicCandidates[0]?.score ?? 0;
+        const directMatches = organicCandidates.filter((r) => hasDirectTargetSignal(r));
+        const primaryPool = directMatches.length > 0 ? directMatches : organicCandidates;
+        const primaryScoreFloor =
+          directMatches.length > 0 ? topOrganicScore * 0.5 : topOrganicScore * 0.75;
+
+        for (const cand of primaryPool) {
+          if (tieredPrimarySet.size >= TIERED_MAX_PRIMARY_FILES) {
+            break;
+          }
+          if (tieredPrimarySet.size === 0 || cand.score >= primaryScoreFloor) {
+            tieredPrimarySet.add(cand.file.relativePath);
+          }
+        }
+      }
+
+      for (const primaryPath of tieredPrimarySet) {
+        for (const dep of graph.importsOf.get(primaryPath) ?? []) {
+          if (!tieredPrimarySet.has(dep)) tieredPrimaryOneHopSet.add(dep);
+        }
+        for (const caller of graph.importedBy.get(primaryPath) ?? []) {
+          if (!tieredPrimarySet.has(caller)) tieredPrimaryOneHopSet.add(caller);
+        }
+        for (const testPath of graph.pairedTests.get(primaryPath) ?? []) {
+          if (!tieredPrimarySet.has(testPath)) tieredPrimaryOneHopSet.add(testPath);
+        }
+      }
+    }
+
     const selectedEntries: ContextFileEntry[] = [];
     const deliveredRecords: DeliveredContextRecord[] = [];
     const formattedFileBlocks: string[] = [];
@@ -220,6 +293,7 @@ export class ContextEngine {
     let usedContextTokens = 0;
     let skippedForBudget = 0;
     let estimatedTokensSaved = 0;
+    let skeletonCount = 0;
 
     for (const candidate of candidatePool) {
       if (selectedEntries.length >= maxFiles) {
@@ -237,8 +311,38 @@ export class ContextEngine {
       const fidelityOverride = input.fileFidelityOverrides?.get(candidate.file.relativePath);
 
       // When explicit includedFiles are provided, avoid padding unrelated organic files
-      if (explicitSet.size > 0 && !isExplicit && !fidelityOverride) {
+      // (in tiered/explore_first without strictIncludedOnly, allow 1-hop neighbors as skeletons)
+      if (
+        explicitSet.size > 0 &&
+        !isExplicit &&
+        !fidelityOverride &&
+        !explicitOneHopSet.has(candidate.file.relativePath)
+      ) {
         continue;
+      }
+
+      let effectiveFidelityOverride: 'skeleton' | 'full' | undefined = fidelityOverride;
+      if (!effectiveFidelityOverride) {
+        if (isExploreFirstMode) {
+          if (skeletonCount >= EXPLORE_FIRST_MAX_SKELETON_FILES) {
+            skippedForBudget += 1;
+            continue;
+          }
+          effectiveFidelityOverride = 'skeleton';
+        } else if (isTieredMode && !tieredPrimarySet.has(candidate.file.relativePath)) {
+          const isOneHopNeighbor =
+            tieredPrimaryOneHopSet.has(candidate.file.relativePath) ||
+            explicitOneHopSet.has(candidate.file.relativePath);
+          const secondaryScoreFloor = Math.max(18, topOrganicScore * 0.25);
+          if (!isOneHopNeighbor && candidate.score < secondaryScoreFloor) {
+            continue;
+          }
+          if (skeletonCount >= TIERED_MAX_SKELETON_FILES) {
+            skippedForBudget += 1;
+            continue;
+          }
+          effectiveFidelityOverride = 'skeleton';
+        }
       }
       const priorLedger = input.previousLedger?.get(candidate.file.relativePath);
       const fullBlockTokens = estimateTokens(
@@ -263,7 +367,7 @@ export class ContextEngine {
               priorLedger.fidelity === 'index' ||
               (priorLedger.fidelity === 'sliced' && input.deltaOnly)) &&
             !isExplicit &&
-            fidelityOverride !== 'full'
+            effectiveFidelityOverride !== 'full'
           ) {
             unchangedOmitted.push(candidate.file.relativePath);
             continue;
@@ -271,7 +375,7 @@ export class ContextEngine {
         } else if (
           priorLedger.fidelity === 'full' &&
           priorLedger.snapshotText !== null &&
-          fidelityOverride !== 'skeleton'
+          effectiveFidelityOverride !== 'skeleton'
         ) {
           // Previously delivered in full and now modified on disk -> emit compact unified diff delta
           const delta = computeUnifiedDiffDelta({
@@ -299,7 +403,7 @@ export class ContextEngine {
             const summaryLineOverhead = estimateTokens(
               `- \`${candidate.file.relativePath}\` (${candidate.file.lineCount} lines, ~${diffTokens} est. tokens — ${reason})\n`,
             );
-            if (usedContextTokens + diffTokens + summaryLineOverhead <= remainingBudget) {
+            if (usedContextTokens + diffTokens + summaryLineOverhead <= effectiveContextBudget) {
               usedContextTokens += diffTokens + summaryLineOverhead;
               estimatedTokensSaved += Math.max(0, fullBlockTokens - diffTokens);
               selectedEntries.push({
@@ -330,8 +434,8 @@ export class ContextEngine {
         continue;
       }
 
-      // 2. Explicit skeleton fidelity override
-      if (fidelityOverride === 'skeleton') {
+      // 2. Explicit or tiered/explore_first skeleton fidelity delivery
+      if (effectiveFidelityOverride === 'skeleton') {
         const cachedEntry = cachedMetadataMap.get(candidate.file.relativePath);
         const skeletonContent =
           cachedEntry &&
@@ -356,9 +460,10 @@ export class ContextEngine {
         const summaryLineOverhead = estimateTokens(
           `- \`${candidate.file.relativePath}\` (${candidate.file.lineCount} lines, ~${blockTokens} est. tokens — ${reason})\n`,
         );
-        if (usedContextTokens + blockTokens + summaryLineOverhead <= remainingBudget) {
+        if (usedContextTokens + blockTokens + summaryLineOverhead <= effectiveContextBudget) {
           usedContextTokens += blockTokens + summaryLineOverhead;
           estimatedTokensSaved += Math.max(0, fullBlockTokens - blockTokens);
+          skeletonCount += 1;
           selectedEntries.push({
             relativePath: candidate.file.relativePath,
             lineCount: candidate.file.lineCount,
@@ -379,12 +484,14 @@ export class ContextEngine {
           formattedFileBlocks.push(block);
           continue;
         }
+        skippedForBudget += 1;
+        continue;
       }
 
       // 3. Standard full or AST-sliced delivery (with unchanged-interval skipping for previously sliced files)
       const shouldSlice =
         allowSlicing &&
-        fidelityOverride !== 'full' &&
+        effectiveFidelityOverride !== 'full' &&
         (!isExplicit || (priorLedger?.fidelity === 'sliced' && priorLedger.contentSha256 === sha256));
 
       const slicedResult = shouldSlice
@@ -445,7 +552,7 @@ export class ContextEngine {
       if (
         allowSlicing &&
         isExplicit &&
-        usedContextTokens + blockTokens > remainingBudget &&
+        usedContextTokens + blockTokens > effectiveContextBudget &&
         candidate.file.lineCount > 220
       ) {
         const slicedExplicit = sliceLargeSourceFile({
@@ -483,7 +590,7 @@ export class ContextEngine {
           deliveredIntervals[0]![0] === 1 &&
           deliveredIntervals[0]![1] >= candidate.file.lineCount);
 
-      if (usedContextTokens + blockTokens + summaryLineOverhead <= remainingBudget) {
+      if (usedContextTokens + blockTokens + summaryLineOverhead <= effectiveContextBudget) {
         usedContextTokens += blockTokens + summaryLineOverhead;
         if (wasSliced) {
           estimatedTokensSaved += Math.max(0, fullBlockTokens - blockTokens);
@@ -505,8 +612,8 @@ export class ContextEngine {
           snapshotText: coversWholeFile ? sanitizedContent : null,
         });
         formattedFileBlocks.push(block);
-      } else if (selectedEntries.length === 0 && remainingBudget >= 500) {
-        const maxChars = (remainingBudget - 80) * 4;
+      } else if (selectedEntries.length === 0 && effectiveContextBudget >= 500) {
+        const maxChars = (effectiveContextBudget - 80) * 4;
         const lines = formattedContent.split('\n');
         const keptPrefix: string[] = [];
         let accChars = 0;
@@ -668,44 +775,41 @@ function formatDiffBlock(
   ].join('\n');
 }
 
+function hasDirectTargetSignal(candidate: RankedFile): boolean {
+  return candidate.reasons.some(
+    (reason) =>
+      reason === 'explicitly included' ||
+      reason.startsWith('path match') ||
+      reason.startsWith('symbol match'),
+  );
+}
+
 function buildCompactFileSkeleton(
   relativePath: string,
   extension: string,
   content: string,
 ): string {
-  const lines = content.split(/\r?\n/);
-  const out: string[] = [`// [SKELETON] ${relativePath} (${lines.length} lines)`];
-
-  if (isTsJsExtension(extension)) {
-    try {
-      const ast = analyzeTypeScriptAst(relativePath, content);
-      if (ast.imports.length > 0) {
-        out.push(`// Imports: ${ast.imports.slice(0, 12).join(', ')}`);
-      }
-      for (const range of ast.ranges) {
-        if (range.kind === 'import') {
-          continue;
-        }
-        const headerLine = (lines[range.startLine - 1] ?? '').trim().replace(/\s*\{\s*$/, '');
-        const span = Math.max(1, range.endLine - range.startLine + 1);
-        out.push(`${headerLine || range.name} // L${range.startLine}-L${range.endLine} (${span}L)`);
-      }
-      if (out.length > 1) {
-        return out.join('\n');
-      }
-    } catch {
-      // Fall through to generic head preview
+  try {
+    const outline = extractFileOutline({
+      relativePath,
+      extension,
+      byteSize: Buffer.byteLength(content, 'utf8'),
+      mtimeMs: 0,
+      content,
+    });
+    return renderFileSkeleton(outline, content);
+  } catch {
+    const lines = content.split(/\r?\n/);
+    const out: string[] = [`// [SKELETON] ${relativePath} (${lines.length} lines)`];
+    const previewCount = Math.min(12, lines.length);
+    for (let i = 0; i < previewCount; i++) {
+      out.push(`${i + 1}: ${lines[i] ?? ''}`);
     }
+    if (lines.length > previewCount) {
+      out.push(`// ... [L${previewCount + 1}-L${lines.length} omitted]`);
+    }
+    return out.join('\n');
   }
-
-  const previewCount = Math.min(12, lines.length);
-  for (let i = 0; i < previewCount; i++) {
-    out.push(`${i + 1}: ${lines[i] ?? ''}`);
-  }
-  if (lines.length > previewCount) {
-    out.push(`// ... [L${previewCount + 1}-L${lines.length} omitted]`);
-  }
-  return out.join('\n');
 }
 
 function extractIntervalsFromFormatted(formattedContent: string): LineIntervalTuple[] {
