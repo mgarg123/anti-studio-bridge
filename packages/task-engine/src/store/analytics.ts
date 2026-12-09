@@ -1,4 +1,5 @@
 import type { TaskStore } from './sqlite.js';
+import { clampTokenCalibrationMultiplier, DEFAULT_MIN_CALIBRATION_SAMPLES } from '@anti-studio-bridge/context-engine';
 import {
   computeContextEfficiencyMetrics,
   type ContextEfficiencyMetrics,
@@ -16,6 +17,8 @@ export interface TokenCalibrationSummary {
   totalEstimatedTokens: number;
   totalActualTokens: number;
   avgActualToEstimatedRatio: number | null;
+  calibrationMultiplier: number;
+  calibrated: boolean;
 }
 
 export interface AnalyticsReport {
@@ -151,13 +154,20 @@ export function buildAnalyticsReport(
     }
   }
 
+  const avgRatio =
+    pairedEstimated > 0 ? Math.round((pairedActual / pairedEstimated) * 1000) / 1000 : null;
+  const calibrated =
+    calLiveScrapedSamples >= DEFAULT_MIN_CALIBRATION_SAMPLES && avgRatio !== null;
+
   const tokenCalibration: TokenCalibrationSummary = {
     turnSamples: calTurnSamples,
     liveScrapedSamples: calLiveScrapedSamples,
     totalEstimatedTokens: calTotalEstimatedTokens,
     totalActualTokens: calTotalActualTokens,
-    avgActualToEstimatedRatio:
-      pairedEstimated > 0 ? Math.round((pairedActual / pairedEstimated) * 1000) / 1000 : null,
+    avgActualToEstimatedRatio: avgRatio,
+    calibrationMultiplier:
+      calibrated && avgRatio !== null ? clampTokenCalibrationMultiplier(avgRatio) : 1,
+    calibrated,
   };
 
   return {

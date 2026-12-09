@@ -202,6 +202,16 @@ export class TaskManager {
         params.previousTaskId ?? chatUrlLinkedTask?.id,
         effectiveChatUrl,
       );
+      const calibration =
+        typeof this.taskStore.getTokenCalibrationMultiplier === 'function'
+          ? this.taskStore.getTokenCalibrationMultiplier({ repositoryRoot })
+          : {
+              multiplier: 1,
+              rawRatio: null,
+              sampleCount: 0,
+              calibrated: false,
+              scope: 'none' as const,
+            };
       const bundle = this.contextEngine.buildBundle({
         repositoryRoot,
         taskDescription: params.taskDescription,
@@ -215,6 +225,9 @@ export class TaskManager {
         deltaOnly: effectiveMode === 'delta',
         contextMode: effectiveMode,
         fileCache: this.taskStore,
+        ...(calibration.calibrated
+          ? { tokenCalibrationMultiplier: calibration.multiplier }
+          : {}),
         ...(previousLedger ? { previousLedger } : {}),
         ...(params.fileFidelityOverrides ? { fileFidelityOverrides: params.fileFidelityOverrides } : {}),
       });

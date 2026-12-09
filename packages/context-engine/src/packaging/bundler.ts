@@ -40,6 +40,12 @@ export interface PriorLedgerEntry {
   snapshotText: string | null;
 }
 
+import {
+  calibrateTokenBudget,
+  calibrateTokenEstimate,
+  clampTokenCalibrationMultiplier,
+} from './tokens.js';
+
 export interface DeliveredContextRecord {
   relativePath: string;
   fidelity: DeliveredFidelity;
@@ -66,6 +72,7 @@ export interface BuildContextBundleInput {
   contextMode?: 'auto' | 'tiered' | 'explore_first' | 'full' | 'delta' | 'none';
   includeRepoMap?: boolean;
   fileCache?: FileMetadataCache;
+  tokenCalibrationMultiplier?: number;
 }
 
 export interface ContextBundleResult {
@@ -75,6 +82,9 @@ export interface ContextBundleResult {
   deliveredRecords: DeliveredContextRecord[];
   estimatedTokensSaved: number;
   cacheStats?: FileCacheStats;
+  tokenCalibrationMultiplier?: number;
+  calibratedBudgetTokens?: number;
+  calibratedEstimatedTokens?: number;
 }
 
 const DEFAULT_MAX_FILES_IN_BUNDLE = 35;
@@ -179,18 +189,31 @@ export class ContextEngine {
     const allowSlicing = input.sliceLargeFiles ?? true;
 
     const maxFiles = input.maxFilesInBundle ?? DEFAULT_MAX_FILES_IN_BUNDLE;
+    const calibrationMultiplier = clampTokenCalibrationMultiplier(
+      input.tokenCalibrationMultiplier ?? 1,
+    );
+    const calibratedBudgetTokens = calibrateTokenBudget(
+      input.budgetTokens,
+      calibrationMultiplier,
+    );
     const basePromptHeader = buildPromptPreamble(input.taskType, input.taskDescription);
     const preambleTokens = estimateTokens(basePromptHeader);
     const repoMapSection =
       input.contextMode === 'none' || input.includeRepoMap === false
         ? ''
-        : buildLightweightRepoMap(scanResult.files, ranked, input.budgetTokens);
+        : buildLightweightRepoMap(scanResult.files, ranked, calibratedBudgetTokens);
     const repoMapTokens = repoMapSection ? estimateTokens(repoMapSection) : 0;
-    const remainingBudget = Math.max(256, input.budgetTokens - preambleTokens - repoMapTokens - 120);
+    const remainingBudget = Math.max(
+      256,
+      calibratedBudgetTokens - preambleTokens - repoMapTokens - 120,
+    );
     const isTieredMode = input.contextMode === 'tiered';
     const isExploreFirstMode = input.contextMode === 'explore_first';
     const effectiveContextBudget = isExploreFirstMode
-      ? Math.min(remainingBudget, EXPLORE_FIRST_MAX_CONTEXT_TOKENS)
+      ? Math.min(
+          remainingBudget,
+          calibrateTokenBudget(EXPLORE_FIRST_MAX_CONTEXT_TOKENS, calibrationMultiplier),
+        )
       : remainingBudget;
 
     const hasPriorContext =
@@ -684,6 +707,7 @@ export class ContextEngine {
     ].join('\n');
 
     const totalEstimatedTokens = estimateTokens(promptText);
+    const calibratedEstimatedTokens = calibrateTokenEstimate(totalEstimatedTokens, calibrationMultiplier);
 
     const manifest: ContextManifest = {
       repositoryRoot: input.repositoryRoot,
@@ -705,6 +729,9 @@ export class ContextEngine {
       deliveredRecords,
       estimatedTokensSaved,
       ...(input.fileCache ? { cacheStats } : {}),
+      tokenCalibrationMultiplier: calibrationMultiplier,
+      calibratedBudgetTokens,
+      calibratedEstimatedTokens,
     };
   }
 }

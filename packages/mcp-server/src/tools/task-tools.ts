@@ -400,14 +400,42 @@ export async function executeDelegateTask(
   }
 
   const completed = ctx.taskStore.getTaskOrThrow(task.id);
+  sendProgress(100, 100, `Completed task ${completed.id}`);
+
+  return buildCompactTaskCompletionPayload(ctx, completed, {
+    routingDecision,
+    estimatedTokens: prepared.manifest.estimatedTokens,
+    budgetTokens: prepared.manifest.budgetTokens,
+    selectedFilesCount: prepared.manifest.files.length,
+    allowDirty: input.allow_dirty,
+    includeDiff: input.include_diff,
+  });
+}
+
+export function buildCompactTaskCompletionPayload(
+  ctx: Pick<AiStudioRuntimeContext, 'taskStore' | 'artifactStore'>,
+  completed: ReturnType<AiStudioRuntimeContext['taskStore']['getTaskOrThrow']>,
+  options?: {
+    routingDecision?: unknown;
+    estimatedTokens?: number;
+    budgetTokens?: number;
+    selectedFilesCount?: number;
+    allowDirty?: boolean;
+    includeDiff?: boolean;
+  },
+): Record<string, unknown> {
   const compact = ctx.artifactStore.readResult(completed, 'compact');
+  const telemetry =
+    typeof ctx.taskStore.getTaskTelemetry === 'function'
+      ? ctx.taskStore.getTaskTelemetry(completed.id)
+      : null;
 
   let patchPreview: Record<string, unknown> | undefined;
   if (completed.repositoryRoot) {
     try {
       const patchText = ctx.artifactStore.readPatch(completed, completed.repositoryRoot);
       const preview = previewPatch(patchText, completed.repositoryRoot, {
-        allowDirtyFiles: input.allow_dirty,
+        allowDirtyFiles: options?.allowDirty ?? true,
       });
       patchPreview = {
         patchPath: completed.patchPath,
@@ -418,24 +446,44 @@ export async function executeDelegateTask(
         totalDeletions: preview.totalDeletions,
         dirtyFiles: preview.dirtyFiles,
         issues: preview.issues,
-        ...(input.include_diff ? { patchText: preview.patchText } : {}),
+        ...(options?.includeDiff ? { patchText: preview.patchText } : {}),
       };
     } catch {
       // No patch present in response (e.g. review/Q&A tasks)
     }
   }
 
-  sendProgress(100, 100, `Completed task ${completed.id}`);
+  const effectiveEstimatedTokens =
+    options?.estimatedTokens ??
+    (telemetry && telemetry.estimatedPromptTokens > 0
+      ? telemetry.estimatedPromptTokens
+      : undefined);
+  const effectiveSelectedFilesCount =
+    options?.selectedFilesCount ??
+    (telemetry && telemetry.filesBundled > 0 ? telemetry.filesBundled : undefined);
+  const actualTokens =
+    telemetry && telemetry.actualTokens > 0 ? telemetry.actualTokens : undefined;
+  const tokenDelta =
+    telemetry && (telemetry.tokenDelta > 0 || telemetry.actualTokens > 0)
+      ? telemetry.tokenDelta > 0
+        ? telemetry.tokenDelta
+        : telemetry.actualTokens
+      : undefined;
 
   return {
+    completed: true,
     task_id: completed.id,
     status: completed.status,
     ...(completed.previousTaskId ? { previousTaskId: completed.previousTaskId } : {}),
     ...(completed.chatUrl ? { chatUrl: completed.chatUrl } : {}),
-    ...(routingDecision ? { autoRouting: routingDecision } : {}),
-    estimatedTokens: prepared.manifest.estimatedTokens,
-    budgetTokens: prepared.manifest.budgetTokens,
-    selectedFilesCount: prepared.manifest.files.length,
+    ...(options?.routingDecision ? { autoRouting: options.routingDecision } : {}),
+    ...(effectiveEstimatedTokens !== undefined ? { estimatedTokens: effectiveEstimatedTokens } : {}),
+    ...(options?.budgetTokens !== undefined ? { budgetTokens: options.budgetTokens } : {}),
+    ...(effectiveSelectedFilesCount !== undefined
+      ? { selectedFilesCount: effectiveSelectedFilesCount }
+      : {}),
+    ...(actualTokens !== undefined ? { aiStudioTokens: actualTokens } : {}),
+    ...(tokenDelta !== undefined ? { aiStudioTokenDelta: tokenDelta } : {}),
     compactResult: compact.text,
     ...(patchPreview
       ? {
@@ -639,79 +687,10 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
         'Wait up to timeout_ms (default 45s) for a running task to finish, returning immediately on completion with the compact result.',
       inputSchema: AwaitTaskInputSchema,
     },
-    async ({ task_id, timeout_ms, poll_interval_ms }, toolCtx) => {
+    async (input, toolCtx) => {
       try {
-        const startedAt = Date.now();
-        const deadline = startedAt + timeout_ms;
-        const progressToken = toolCtx?.mcpReq?._meta?.progressToken;
-        const reqSignal = toolCtx?.mcpReq?.signal;
-        let lastStatus = '';
-
-        while (true) {
-          const task = ctx.taskStore.getTaskOrThrow(task_id);
-
-          if (task.status === 'COMPLETED') {
-            const compact = ctx.artifactStore.readResult(task, 'compact');
-            return {
-              content: [{ type: 'text' as const, text: compact.text }],
-            };
-          }
-
-          if (task.status === 'FAILED' || task.status === 'CANCELLED') {
-            return jsonTextResult({
-              completed: true,
-              task_id: task.id,
-              status: task.status,
-              error: task.error ?? null,
-            });
-          }
-
-          if (progressToken !== undefined && task.status !== lastStatus) {
-            lastStatus = task.status;
-            void toolCtx.mcpReq
-              .notify({
-                method: 'notifications/progress',
-                params: {
-                  progressToken,
-                  progress:
-                    task.status === 'GENERATING'
-                      ? 65
-                      : task.status === 'FETCHING_CONTEXT'
-                        ? 50
-                        : task.status === 'THINKING'
-                          ? 35
-                          : 15,
-                  total: 100,
-                  message: `Task ${task.id}: ${task.status}`,
-                },
-              })
-              .catch(() => undefined);
-          }
-
-          if (Date.now() >= deadline || reqSignal?.aborted) {
-            return jsonTextResult({
-              completed: false,
-              task_id: task.id,
-              status: task.status,
-              elapsedMs: Date.now() - startedAt,
-              message:
-                'Task is still running; call anti_studio_await_task again to continue waiting.',
-            });
-          }
-
-          await new Promise<void>((resolve) => {
-            const waitMs = Math.min(poll_interval_ms, Math.max(50, deadline - Date.now()));
-            const timer = setTimeout(() => {
-              reqSignal?.removeEventListener('abort', onAbort);
-              resolve();
-            }, waitMs);
-            const onAbort = () => {
-              clearTimeout(timer);
-              resolve();
-            };
-            reqSignal?.addEventListener('abort', onAbort, { once: true });
-          });
-        }
+        const result = await executeAwaitTask(ctx, input, toolCtx);
+        return jsonTextResult(result);
       } catch (err) {
         return errorResult(err);
       }
@@ -773,4 +752,80 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
       }
     },
   );
+}
+
+export async function executeAwaitTask(
+  ctx: Pick<AiStudioRuntimeContext, 'taskStore' | 'artifactStore'>,
+  input: z.infer<typeof AwaitTaskInputSchema>,
+  toolCtx?: ToolProgressContext,
+): Promise<Record<string, unknown>> {
+  const { task_id, timeout_ms, poll_interval_ms } = input;
+  const startedAt = Date.now();
+  const deadline = startedAt + timeout_ms;
+  const progressToken = toolCtx?.mcpReq?._meta?.progressToken;
+  const reqSignal = toolCtx?.mcpReq?.signal;
+  let lastStatus = '';
+
+  while (true) {
+    const task = ctx.taskStore.getTaskOrThrow(task_id);
+
+    if (task.status === 'COMPLETED') {
+      return buildCompactTaskCompletionPayload(ctx, task);
+    }
+
+    if (task.status === 'FAILED' || task.status === 'CANCELLED') {
+      return {
+        completed: true,
+        task_id: task.id,
+        status: task.status,
+        error: task.error ?? null,
+      };
+    }
+
+    if (progressToken !== undefined && task.status !== lastStatus) {
+      lastStatus = task.status;
+      void toolCtx?.mcpReq
+        ?.notify?.({
+          method: 'notifications/progress',
+          params: {
+            progressToken,
+            progress:
+              task.status === 'GENERATING'
+                ? 65
+                : task.status === 'FETCHING_CONTEXT'
+                  ? 50
+                  : task.status === 'THINKING'
+                    ? 35
+                    : 15,
+            total: 100,
+            message: `Task ${task.id}: ${task.status}`,
+          },
+        })
+        .catch(() => undefined);
+    }
+
+    if (Date.now() >= deadline || reqSignal?.aborted) {
+      return {
+        completed: false,
+        task_id: task.id,
+        status: task.status,
+        elapsedMs: Date.now() - startedAt,
+        message:
+          'Task is still running; call anti_studio_await_task again to continue waiting.',
+      };
+    }
+
+    await new Promise<void>((resolve) => {
+      const waitMs = Math.min(poll_interval_ms, Math.max(50, deadline - Date.now()));
+      const timer = setTimeout(() => {
+        reqSignal?.removeEventListener('abort', onAbort);
+        resolve();
+      }, waitMs);
+      const onAbort = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      reqSignal?.addEventListener('abort', onAbort, { once: true });
+    });
+  }
 }

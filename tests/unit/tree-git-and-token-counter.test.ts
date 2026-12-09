@@ -338,6 +338,8 @@ describe('P2.1: Live UI token-counter scraping & SQLite calibration telemetry', 
       totalEstimatedTokens: 3000,
       totalActualTokens: 3300,
       avgActualToEstimatedRatio: 1.1,
+      calibrationMultiplier: 1,
+      calibrated: false,
     });
     db.close();
   });

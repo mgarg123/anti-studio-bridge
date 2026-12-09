@@ -114,6 +114,8 @@ function createMockBrowserClient(responseText: string): AiStudioBrowserClient {
         },
         extractedAt: new Date().toISOString(),
         chatUrl: 'https://aistudio.google.com/prompts/consolidated-thread',
+        actualTokens: 420,
+        tokenDelta: 420,
       };
     },
     close: async () => undefined,
@@ -178,6 +180,15 @@ afterEach(() => {
     }
   }
 });
+
+import {
+  ContextEngine,
+  calibrateTokenBudget,
+  calibrateTokenEstimate,
+  computeTokenCalibrationMultiplier,
+} from '../../packages/context-engine/src/index.js';
+import { executeAwaitTask } from '../../packages/mcp-server/src/tools/task-tools.js';
+import { errorResult, jsonTextResult } from '../../packages/mcp-server/src/tools/tool-helpers.js';
 
 describe('MCP Tool Consolidation', () => {
   it('dispatches anti_studio_config actions (get_settings, set_settings, list_models, manage_profiles, manage_presets)', async () => {
@@ -288,5 +299,163 @@ describe('MCP Tool Consolidation', () => {
     // anti_studio_tasks(action="list") and analytics work on the delegated task
     const listed = (await executeTasksTool(ctx, TasksToolInputSchema.parse({ action: 'list' }))) as { count: number };
     expect(listed.count).toBeGreaterThanOrEqual(1);
+  });
+
+  it('emits compact single-line MCP JSON in jsonTextResult/errorResult and consistent payload shape across executeDelegateTask and executeAwaitTask', async () => {
+    const samplePayload = {
+      completed: true,
+      task_id: 'task_compact_1',
+      nested: { files: ['a.ts', 'b.ts'], count: 2 },
+    };
+    const compactRes = jsonTextResult(samplePayload);
+    const rawText = compactRes.content[0]!.text;
+    expect(rawText).not.toContain('\n');
+    expect(rawText.length).toBeLessThan(JSON.stringify(samplePayload, null, 2).length);
+    expect(JSON.parse(rawText)).toEqual(samplePayload);
+
+    const errRes = errorResult(new Error('compact error check'));
+    expect(errRes.isError).toBe(true);
+    expect(errRes.content[0]!.text).not.toContain('\n');
+
+    const { repoDir } = createFixtureRepo();
+    const patchMarkdown = [
+      'Updated greeting to say Hello.',
+      '',
+      '```diff',
+      '--- a/src/greet.ts',
+      '+++ b/src/greet.ts',
+      '@@ -1,3 +1,3 @@',
+      ' export function greet(name: string): string {',
+      '-  return `Hi ${name}`;',
+      '+  return `Hello ${name}`;',
+      ' }',
+      '```',
+    ].join('\n');
+    const ctx = createRuntime(patchMarkdown);
+
+    const delegated = await executeDelegateTask(
+      ctx,
+      DelegateTaskInputSchema.parse({
+        task_description: 'Update greet() to Hello',
+        task_type: 'code_generation',
+        repository_root: repoDir,
+        allow_dirty: true,
+      }),
+    );
+
+    const awaited = await executeAwaitTask(ctx, {
+      task_id: String(delegated['task_id']),
+      timeout_ms: 5_000,
+      poll_interval_ms: 200,
+    });
+
+    expect(delegated['completed']).toBe(true);
+    expect(awaited['completed']).toBe(true);
+    expect(awaited['task_id']).toBe(delegated['task_id']);
+    expect(awaited['status']).toBe('COMPLETED');
+    expect(awaited['chatUrl']).toBe(delegated['chatUrl']);
+    expect(awaited['compactResult']).toBe(delegated['compactResult']);
+    expect(awaited['aiStudioTokens']).toBe(420);
+    expect(awaited['aiStudioTokenDelta']).toBe(420);
+    expect(awaited['patchPreview']).toBeDefined();
+    expect((awaited['patchPreview'] as { valid?: boolean }).valid).toBe(true);
+  });
+
+  it('computes bounded token-estimator calibration multipliers per-repo/overall and applies them when packing context budgets', () => {
+    // 1. Unit-level bounded multiplier & sample threshold checks
+    expect(
+      computeTokenCalibrationMultiplier([
+        { estimatedTokens: 1000, actualTokens: 1200 },
+        { estimatedTokens: 1000, actualTokens: 1200 },
+      ]),
+    ).toEqual({
+      multiplier: 1,
+      rawRatio: 1.2,
+      sampleCount: 2,
+      calibrated: false,
+    });
+
+    const highCal = computeTokenCalibrationMultiplier([
+      { estimatedTokens: 1000, actualTokens: 1800 },
+      { estimatedTokens: 1000, actualTokens: 1800 },
+      { estimatedTokens: 1000, actualTokens: 1800 },
+    ]);
+    expect(highCal.calibrated).toBe(true);
+    expect(highCal.rawRatio).toBe(1.8);
+    expect(highCal.multiplier).toBe(1.35); // Clamped to MAX_TOKEN_CALIBRATION_MULTIPLIER
+
+    const lowCal = computeTokenCalibrationMultiplier([
+      { estimatedTokens: 1000, actualTokens: 500 },
+      { estimatedTokens: 1000, actualTokens: 500 },
+      { estimatedTokens: 1000, actualTokens: 500 },
+    ]);
+    expect(lowCal.calibrated).toBe(true);
+    expect(lowCal.multiplier).toBe(0.75); // Clamped to MIN_TOKEN_CALIBRATION_MULTIPLIER
+
+    expect(calibrateTokenBudget(10_000, 1.25)).toBe(8_000);
+    expect(calibrateTokenEstimate(1_000, 1.25)).toBe(1_250);
+
+    // 2. SQLite repo-scoped vs overall fallback + prepareTask integration
+    const { repoDir } = createFixtureRepo();
+    const otherRepoDir = makeTempDir('anti-studio-other-repo-');
+    fs.mkdirSync(path.join(otherRepoDir, 'src'), { recursive: true });
+    for (let i = 0; i < 6; i++) {
+      fs.writeFileSync(
+        path.join(repoDir, 'src', `module_${i}.ts`),
+        `export function compute_${i}(x: number): number {\n${'  x += 1;\n'.repeat(60)}  return x;\n}\n`,
+        'utf8',
+      );
+    }
+
+    const ctx = createRuntime('ok');
+    expect(ctx.taskStore.getTokenCalibrationMultiplier({ repositoryRoot: repoDir }).scope).toBe('none');
+
+    // Seed 3 samples in repoDir where actual tokens are 1.3x estimated
+    for (let i = 1; i <= 3; i++) {
+      const prep = ctx.taskManager.prepareTask({
+        taskDescription: `Seed task ${i}`,
+        taskType: 'architecture_review',
+        repositoryRoot: repoDir,
+      });
+      ctx.taskStore.recordTurnTokenTelemetry({
+        taskId: prep.task.id,
+        turnIndex: 1,
+        estimatedTokens: 1000,
+        actualTokens: 1300,
+        tokenDelta: 1300,
+      });
+    }
+
+    const repoCal = ctx.taskStore.getTokenCalibrationMultiplier({ repositoryRoot: repoDir });
+    expect(repoCal.calibrated).toBe(true);
+    expect(repoCal.scope).toBe('repository');
+    expect(repoCal.multiplier).toBe(1.3);
+
+    // Unseen repo falls back to overall calibration
+    const fallbackCal = ctx.taskStore.getTokenCalibrationMultiplier({ repositoryRoot: otherRepoDir });
+    expect(fallbackCal.calibrated).toBe(true);
+    expect(fallbackCal.scope).toBe('overall');
+    expect(fallbackCal.multiplier).toBe(1.3);
+
+    // Verify ContextEngine.buildBundle packs more conservatively when multiplier > 1 vs < 1
+    const engine = new ContextEngine();
+    const looseBundle = engine.buildBundle({
+      repositoryRoot: repoDir,
+      taskDescription: 'Analyze all compute modules',
+      taskType: 'architecture_review',
+      budgetTokens: 1400,
+      contextMode: 'full',
+      tokenCalibrationMultiplier: 0.75,
+    });
+    const tightBundle = engine.buildBundle({
+      repositoryRoot: repoDir,
+      taskDescription: 'Analyze all compute modules',
+      taskType: 'architecture_review',
+      budgetTokens: 1400,
+      contextMode: 'full',
+      tokenCalibrationMultiplier: 1.35,
+    });
+    expect(tightBundle.calibratedBudgetTokens).toBeLessThan(looseBundle.calibratedBudgetTokens!);
+    expect(tightBundle.manifest.estimatedTokens).toBeLessThan(looseBundle.manifest.estimatedTokens);
   });
 });

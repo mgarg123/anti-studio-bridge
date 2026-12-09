@@ -1110,6 +1110,180 @@ export class TaskStore implements FileMetadataCache {
     }));
   }
 
+  public getTaskTelemetry(taskId: string): {
+    taskId: string;
+    estimatedPromptTokens: number;
+    actualTokens: number;
+    tokenDelta: number;
+    filesBundled: number;
+    filesSliced: number;
+    pullRounds: number;
+    durationMs: number;
+  } | null {
+    const r = this.db
+      .prepare('SELECT * FROM task_telemetry WHERE task_id = ?')
+      .get(taskId) as Record<string, unknown> | undefined;
+    if (!r) {
+      return null;
+    }
+    return {
+      taskId: String(r['task_id']),
+      estimatedPromptTokens: Number(r['estimated_prompt_tokens'] ?? 0),
+      actualTokens: Number(r['actual_tokens'] ?? 0),
+      tokenDelta: Number(r['token_delta'] ?? 0),
+      filesBundled: Number(r['files_bundled'] ?? 0),
+      filesSliced: Number(r['files_sliced'] ?? 0),
+      pullRounds: Number(r['pull_rounds'] ?? 0),
+      durationMs: Number(r['duration_ms'] ?? 0),
+    };
+  }
+
+  public listTokenCalibrationSamples(options?: {
+    repositoryRoot?: string | null;
+    limit?: number;
+    sinceIso?: string;
+  }): Array<{
+    taskId: string;
+    repositoryRoot: string | null;
+    estimatedTokens: number;
+    actualTokens: number;
+    createdAt: string;
+  }> {
+    const maxRows = Math.max(1, Math.min(500, options?.limit ?? 50));
+    const rows = this.db
+      .prepare(
+        `SELECT
+           ttt.task_id AS task_id,
+           t.repository_root AS repository_root,
+           ttt.estimated_tokens AS estimated_tokens,
+           ttt.actual_tokens AS actual_tokens,
+           ttt.created_at AS created_at
+         FROM turn_token_telemetry ttt
+         LEFT JOIN tasks t ON t.id = ttt.task_id
+         WHERE ttt.estimated_tokens > 0
+           AND ttt.actual_tokens IS NOT NULL
+           AND ttt.actual_tokens > 0
+         UNION ALL
+         SELECT
+           tt.task_id AS task_id,
+           t.repository_root AS repository_root,
+           tt.estimated_prompt_tokens AS estimated_tokens,
+           tt.actual_tokens AS actual_tokens,
+           tt.created_at AS created_at
+         FROM task_telemetry tt
+         LEFT JOIN tasks t ON t.id = tt.task_id
+         WHERE tt.status = 'COMPLETED'
+           AND tt.estimated_prompt_tokens > 0
+           AND tt.actual_tokens > 0
+           AND NOT EXISTS (
+             SELECT 1 FROM turn_token_telemetry ttt2
+             WHERE ttt2.task_id = tt.task_id
+               AND ttt2.estimated_tokens > 0
+               AND ttt2.actual_tokens IS NOT NULL
+               AND ttt2.actual_tokens > 0
+           )
+         ORDER BY created_at DESC
+         LIMIT 500`,
+      )
+      .all() as Array<Record<string, unknown>>;
+
+    const targetRepo = options?.repositoryRoot ? path.resolve(options.repositoryRoot) : null;
+    const sinceIso = options?.sinceIso;
+    const matched: Array<{
+      taskId: string;
+      repositoryRoot: string | null;
+      estimatedTokens: number;
+      actualTokens: number;
+      createdAt: string;
+    }> = [];
+
+    for (const row of rows) {
+      const createdAt = String(row['created_at'] ?? '');
+      if (sinceIso && createdAt < sinceIso) {
+        continue;
+      }
+      const rawRepo = (row['repository_root'] as string | null) ?? null;
+      if (targetRepo !== null) {
+        if (!rawRepo || path.resolve(rawRepo) !== targetRepo) {
+          continue;
+        }
+      }
+      matched.push({
+        taskId: String(row['task_id']),
+        repositoryRoot: rawRepo,
+        estimatedTokens: Number(row['estimated_tokens'] ?? 0),
+        actualTokens: Number(row['actual_tokens'] ?? 0),
+        createdAt,
+      });
+      if (matched.length >= maxRows) {
+        break;
+      }
+    }
+
+    return matched;
+  }
+
+  public getTokenCalibrationMultiplier(options?: {
+    repositoryRoot?: string | null;
+    minSamples?: number;
+    limit?: number;
+    sinceIso?: string;
+  }): {
+    multiplier: number;
+    rawRatio: number | null;
+    sampleCount: number;
+    calibrated: boolean;
+    scope: 'repository' | 'overall' | 'none';
+  } {
+    const minSamples = Math.max(1, options?.minSamples ?? 3);
+    const computeFromSamples = (
+      samples: Array<{ estimatedTokens: number; actualTokens: number }>,
+    ) => {
+      let totalEstimated = 0;
+      let totalActual = 0;
+      for (const s of samples) {
+        totalEstimated += s.estimatedTokens;
+        totalActual += s.actualTokens;
+      }
+      const rawRatio =
+        samples.length > 0 && totalEstimated > 0
+          ? Math.round((totalActual / totalEstimated) * 1000) / 1000
+          : null;
+      if (samples.length < minSamples || rawRatio === null) {
+        return { multiplier: 1, rawRatio, sampleCount: samples.length, calibrated: false };
+      }
+      const clamped = Math.min(1.35, Math.max(0.75, rawRatio));
+      return {
+        multiplier: Math.round(clamped * 1000) / 1000,
+        rawRatio,
+        sampleCount: samples.length,
+        calibrated: true,
+      };
+    };
+
+    if (options?.repositoryRoot) {
+      const repoSamples = this.listTokenCalibrationSamples({
+        repositoryRoot: options.repositoryRoot,
+        ...(options.limit !== undefined ? { limit: options.limit } : {}),
+        ...(options.sinceIso !== undefined ? { sinceIso: options.sinceIso } : {}),
+      });
+      const repoCal = computeFromSamples(repoSamples);
+      if (repoCal.calibrated) {
+        return { ...repoCal, scope: 'repository' };
+      }
+    }
+
+    const overallSamples = this.listTokenCalibrationSamples({
+      ...(options?.limit !== undefined ? { limit: options.limit } : {}),
+      ...(options?.sinceIso !== undefined ? { sinceIso: options.sinceIso } : {}),
+    });
+    const overallCal = computeFromSamples(overallSamples);
+    return {
+      ...overallCal,
+      scope: overallCal.calibrated ? 'overall' : 'none',
+    };
+  }
+
   public deleteTaskRow(taskId: string): boolean {
     const info = this.db.prepare('DELETE FROM tasks WHERE id = ?').run(taskId);
     const deleted = Number(info.changes) > 0;
