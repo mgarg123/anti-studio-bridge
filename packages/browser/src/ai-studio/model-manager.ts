@@ -25,6 +25,25 @@ const MATERIAL_ICON_TOKENS = new Set([
 
 const BADGE_TOKENS = new Set(['new', 'paid', 'free', 'preview', 'experimental', 'deprecated']);
 
+export type ModelMatchStrategy =
+  | 'exact'
+  | 'substring'
+  | 'capability_alias'
+  | 'family_tier_fallback'
+  | 'highest_ranked_fallback';
+
+export interface ModelResolutionResult {
+  model: DiscoveredModel;
+  strategy: ModelMatchStrategy;
+  warning?: string;
+}
+
+export interface ModelSelectionOutcome {
+  selectedModel: string;
+  strategy: ModelMatchStrategy;
+  warning?: string;
+}
+
 export class AiStudioModelManager {
   public async getSelectedModel(page: Page): Promise<string | null> {
     const trigger = await findFirstVisibleLocator(
@@ -90,10 +109,15 @@ export class AiStudioModelManager {
   }
 
   public async selectModel(page: Page, requestedModel: string): Promise<string> {
+    const outcome = await this.selectModelWithDetails(page, requestedModel);
+    return outcome.selectedModel;
+  }
+
+  public async selectModelWithDetails(page: Page, requestedModel: string): Promise<ModelSelectionOutcome> {
     const current = await this.getSelectedModel(page);
-    if (current && matchesModelName(current, requestedModel)) {
+    if (!isCapabilityAlias(requestedModel) && current && matchesModelName(current, requestedModel)) {
       logger.info({ model: current }, 'Requested model is already selected');
-      return current;
+      return { selectedModel: current, strategy: 'exact' };
     }
 
     const trigger = await findFirstVisibleLocator(
@@ -120,9 +144,9 @@ export class AiStudioModelManager {
     }
 
     const options = await this.readVisibleModelOptions(page, current);
-    const match = findBestModelMatch(options, requestedModel);
+    const resolution = resolveModelSelection(options, requestedModel);
 
-    if (!match) {
+    if (!resolution) {
       await this.closeModelPicker(page, trigger, current);
       throw new AntiStudioBridgeError(
         'MODEL_NOT_FOUND',
@@ -137,6 +161,24 @@ export class AiStudioModelManager {
           remediation: 'Run anti_studio_list_models to inspect currently available models and choose an exact name.',
         },
       );
+    }
+
+    const { model: match, strategy, warning } = resolution;
+    if (warning) {
+      logger.warn(
+        { requestedModel, resolvedModel: match.name, strategy },
+        warning,
+      );
+    }
+
+    if (current && current.trim().toLowerCase() === match.name.trim().toLowerCase()) {
+      await this.closeModelPicker(page, trigger, current);
+      logger.info({ requestedModel, selected: current, strategy }, 'Resolved model is already selected');
+      return {
+        selectedModel: current,
+        strategy,
+        ...(warning ? { warning } : {}),
+      };
     }
 
     const clicked = await this.clickModelOption(page, match);
@@ -156,8 +198,12 @@ export class AiStudioModelManager {
     }
 
     const verified = (await this.getSelectedModel(page)) ?? match.name;
-    logger.info({ requestedModel, selected: verified }, 'Selected AI Studio model');
-    return verified;
+    logger.info({ requestedModel, selected: verified, strategy }, 'Selected AI Studio model');
+    return {
+      selectedModel: verified,
+      strategy,
+      ...(warning ? { warning } : {}),
+    };
   }
 
   private async closeModelPicker(
@@ -324,16 +370,231 @@ export function matchesModelName(candidate: string, target: string): boolean {
   return a === b || a.includes(b) || b.includes(a);
 }
 
+type ModelTier = 'pro' | 'flash' | 'lite';
+type ModelFamily = 'gemini' | 'gemma';
+
+const SPECIALIZED_NON_TEXT_RE =
+  /\b(imagen|veo|tts|audio|speech|music|lyria|embedding|embed|robotics|computer[- ]use|image generation)\b|-tts\b|-image\b|native-audio/i;
+const DEPRECATED_RE = /\b(deprecated|legacy)\b/i;
+const PREVIEW_RE = /\b(preview|experimental|exp)\b/i;
+
+function parseCapabilityAlias(requested: string): ModelTier | null {
+  const normalized = requested.trim().toLowerCase();
+  switch (normalized) {
+    case 'auto':
+    case 'auto:best':
+    case 'auto:best-pro':
+    case 'auto:pro':
+      return 'pro';
+    case 'auto:best-flash':
+    case 'auto:flash':
+    case 'auto:fast':
+      return 'flash';
+    case 'auto:best-lite':
+    case 'auto:lite':
+    case 'auto:flash-lite':
+      return 'lite';
+    default:
+      return null;
+  }
+}
+
+export function isCapabilityAlias(requested: string): boolean {
+  return parseCapabilityAlias(requested) !== null;
+}
+
+function inferModelFamily(text: string): ModelFamily | null {
+  if (/\bgemini\b/i.test(text)) {
+    return 'gemini';
+  }
+  if (/\bgemma\b/i.test(text)) {
+    return 'gemma';
+  }
+  return null;
+}
+
+function inferModelTier(text: string): ModelTier | null {
+  if (/\b(flash[- ]?lite|lite|mini|nano)\b/i.test(text)) {
+    return 'lite';
+  }
+  if (/\bflash\b/i.test(text)) {
+    return 'flash';
+  }
+  if (/\b(pro|ultra|neon)\b/i.test(text)) {
+    return 'pro';
+  }
+  return null;
+}
+
+function extractModelVersion(text: string): number {
+  const familyMatch = /(?:gemini|gemma|learnlm)[\s-]+(\d+(?:\.\d+)?)\b/i.exec(text);
+  if (familyMatch?.[1]) {
+    const parsed = Number(familyMatch[1]);
+    if (Number.isFinite(parsed) && parsed > 0 && parsed < 20) {
+      return parsed;
+    }
+  }
+  const decimalMatch = /\b(\d+\.\d+)\b/.exec(text);
+  if (decimalMatch?.[1]) {
+    const parsed = Number(decimalMatch[1]);
+    if (Number.isFinite(parsed) && parsed > 0 && parsed < 20) {
+      return parsed;
+    }
+  }
+  return 0;
+}
+
+function scoreModelForTier(model: DiscoveredModel, tier: ModelTier, index: number): number {
+  const text = `${model.name} ${model.identifier ?? ''} ${model.description ?? ''}`;
+  const nameAndId = `${model.name} ${model.identifier ?? ''}`;
+  let score = 0;
+
+  if (SPECIALIZED_NON_TEXT_RE.test(nameAndId)) {
+    score -= 500;
+  }
+
+  const family = inferModelFamily(nameAndId);
+  if (family === 'gemini') {
+    score += 100;
+  } else if (family === 'gemma') {
+    score += 20;
+  }
+
+  score += extractModelVersion(nameAndId) * 10;
+
+  const modelTier = inferModelTier(nameAndId);
+  if (tier === 'pro') {
+    if (modelTier === 'pro') {
+      score += /\bultra\b/i.test(nameAndId) ? 65 : 60;
+    } else if (modelTier === 'flash') {
+      score += 20;
+    } else if (modelTier === 'lite') {
+      score -= 15;
+    }
+  } else if (tier === 'flash') {
+    if (modelTier === 'flash') {
+      score += 60;
+    } else if (modelTier === 'pro') {
+      score += 25;
+    } else if (modelTier === 'lite') {
+      score += 15;
+    }
+  } else {
+    if (modelTier === 'lite') {
+      score += 60;
+    } else if (modelTier === 'flash') {
+      score += 30;
+    } else if (modelTier === 'pro') {
+      score += 10;
+    }
+  }
+
+  if (DEPRECATED_RE.test(text)) {
+    score -= 80;
+  }
+  if (PREVIEW_RE.test(nameAndId)) {
+    score -= 2;
+  }
+
+  // Preserve UI order on ties
+  score -= index * 0.001;
+  return score;
+}
+
+function pickHighestScoredModel(models: DiscoveredModel[], tier: ModelTier): DiscoveredModel {
+  let best = models[0]!;
+  let bestScore = scoreModelForTier(best, tier, 0);
+  for (let i = 1; i < models.length; i++) {
+    const candidate = models[i]!;
+    const score = scoreModelForTier(candidate, tier, i);
+    if (score > bestScore) {
+      best = candidate;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+export function resolveModelSelection(
+  models: DiscoveredModel[],
+  requested: string,
+): ModelResolutionResult | null {
+  if (models.length === 0) {
+    return null;
+  }
+
+  const req = requested.trim().toLowerCase();
+  const aliasTier = parseCapabilityAlias(req);
+  if (aliasTier) {
+    return {
+      model: pickHighestScoredModel(models, aliasTier),
+      strategy: 'capability_alias',
+    };
+  }
+
+  const exact = models.find(
+    (m) => m.name.toLowerCase() === req || m.identifier?.toLowerCase() === req,
+  );
+  if (exact) {
+    return { model: exact, strategy: 'exact' };
+  }
+
+  const substring = models.find(
+    (m) => m.name.toLowerCase().includes(req) || m.identifier?.toLowerCase().includes(req),
+  );
+  if (substring) {
+    return { model: substring, strategy: 'substring' };
+  }
+
+  const requestedFamily = inferModelFamily(req);
+  const requestedTier = inferModelTier(req);
+  const nonSpecialized = models.filter((m) => !SPECIALIZED_NON_TEXT_RE.test(`${m.name} ${m.identifier ?? ''}`));
+  const pool = nonSpecialized.length > 0 ? nonSpecialized : models;
+
+  if (requestedFamily || requestedTier) {
+    const familyAndTier =
+      requestedFamily && requestedTier
+        ? pool.filter(
+            (m) =>
+              inferModelFamily(`${m.name} ${m.identifier ?? ''}`) === requestedFamily &&
+              inferModelTier(`${m.name} ${m.identifier ?? ''}`) === requestedTier,
+          )
+        : [];
+    const sameFamily = requestedFamily
+      ? pool.filter((m) => inferModelFamily(`${m.name} ${m.identifier ?? ''}`) === requestedFamily)
+      : [];
+    const sameTier = requestedTier
+      ? pool.filter((m) => inferModelTier(`${m.name} ${m.identifier ?? ''}`) === requestedTier)
+      : [];
+
+    const matchedBucket =
+      familyAndTier.length > 0
+        ? familyAndTier
+        : sameFamily.length > 0
+          ? sameFamily
+          : sameTier;
+
+    if (matchedBucket.length > 0) {
+      const fallback = pickHighestScoredModel(matchedBucket, requestedTier ?? 'pro');
+      return {
+        model: fallback,
+        strategy: 'family_tier_fallback',
+        warning: `Requested model "${requested}" was not found in AI Studio; fell back to family/tier match "${fallback.name}"${fallback.identifier ? ` (${fallback.identifier})` : ''}.`,
+      };
+    }
+  }
+
+  const highestRanked = pickHighestScoredModel(pool, requestedTier ?? 'pro');
+  return {
+    model: highestRanked,
+    strategy: 'highest_ranked_fallback',
+    warning: `Requested model "${requested}" was not found in AI Studio; fell back to highest-ranked available model "${highestRanked.name}"${highestRanked.identifier ? ` (${highestRanked.identifier})` : ''}.`,
+  };
+}
+
 export function findBestModelMatch(
   models: DiscoveredModel[],
   requested: string,
 ): DiscoveredModel | null {
-  const req = requested.trim().toLowerCase();
-  return (
-    models.find((m) => m.name.toLowerCase() === req || m.identifier?.toLowerCase() === req) ??
-    models.find(
-      (m) => m.name.toLowerCase().includes(req) || m.identifier?.toLowerCase().includes(req),
-    ) ??
-    null
-  );
+  return resolveModelSelection(models, requested)?.model ?? null;
 }

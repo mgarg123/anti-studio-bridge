@@ -7,6 +7,7 @@ export * from './store/retention.js';
 export * from './executor/task-lifecycle.js';
 export * from './executor/task-orchestrator.js';
 export * from './protocol/context-request.js';
+export * from './protocol/continuation.js';
 export * from './router/task-router.js';
 export * from './planner/task-planner.js';
 export * from './queue/task-queue.js';

@@ -45,11 +45,12 @@ function extractFencedDiffBlocks(responseText: string): string[] {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     if (!inFence) {
-      const openMatch = /^(`{3,})\s*(diff|patch|udiff)\s*$/i.exec(line.trim());
+      const openMatch = /^(`{3,})\s*([a-z0-9_-]+)?\s*$/i.exec(line.trim());
       if (openMatch) {
         inFence = true;
         fenceLen = openMatch[1]!.length;
-        isDiffFence = true;
+        const lang = (openMatch[2] ?? '').toLowerCase();
+        isDiffFence = lang === 'diff' || lang === 'patch' || lang === 'udiff';
         buffer = [];
       }
       continue;
@@ -103,11 +104,23 @@ export function extractUnifiedDiffFromResponse(responseText: string): string | n
 
   // Fallback: detect raw unified diff starting with diff --git or --- a/ and stop before trailing prose
   const lines = cleanedText.split(/\r?\n/);
-  const startIdx = lines.findIndex(
-    (line, idx) =>
-      line.startsWith('diff --git ') ||
-      (line.startsWith('--- ') && (lines[idx + 1]?.startsWith('+++ ') ?? false)),
-  );
+  const startIdx = lines.findIndex((line, idx) => {
+    const next = lines[idx + 1] ?? '';
+    if (line.startsWith('diff --git ')) {
+      return (
+        next.startsWith('--- ') ||
+        next.startsWith('index ') ||
+        next.startsWith('new file ') ||
+        next.startsWith('deleted file ') ||
+        next.startsWith('old mode ') ||
+        next.startsWith('new mode ') ||
+        next.startsWith('rename ') ||
+        next.startsWith('similarity ') ||
+        next.startsWith('Binary files ')
+      );
+    }
+    return line.startsWith('--- ') && next.startsWith('+++ ');
+  });
   if (startIdx === -1) {
     return null;
   }

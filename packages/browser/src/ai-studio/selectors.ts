@@ -26,9 +26,11 @@ export const AI_STUDIO_SELECTORS = {
     'main textarea',
   ],
 
-  // Attachment / image upload controls
+  // Attachment / file upload controls (prefer general file inputs before image-only inputs)
   attachmentInputCandidates: [
+    'ms-prompt-input-wrapper input[type="file"]:not([accept^="image"])',
     'ms-prompt-input-wrapper input[type="file"]',
+    'input[type="file"]:not([accept^="image"])',
     'input[type="file"][accept*="image" i]',
     'input[type="file"]',
   ],
@@ -207,14 +209,22 @@ export const AI_STUDIO_SELECTORS = {
     '.thought-container',
   ],
 
-  // Conversation token counter badge in AI Studio top toolbar
+  // Conversation token counter badge in AI Studio top toolbar or Run Settings panel
   tokenCountCandidates: [
     'ms-token-count',
+    'ms-token-counter',
     '[data-test-id="token-count"]',
     '[data-testid="token-count"]',
+    '[data-test-id*="token-count" i]',
+    '[data-testid*="token-count" i]',
+    '[class*="token-count" i]',
+    '[aria-label*="token count" i]',
     '[aria-label*="token" i]:has-text("tokens")',
-    'header :text-matches("^[\\\\d,]+\\\\s+tokens$", "i")',
-    'ms-toolbar :text-matches("^[\\\\d,]+\\\\s+tokens$", "i")',
+    '[aria-label*="token" i]:has-text("/")',
+    'header :text-matches("^[\\\\d,.]+[kKmM]?\\\\s*(?:/\\\\s*[\\\\d,.]+[kKmM]?\\\\s*)?tokens?$", "i")',
+    'ms-toolbar :text-matches("^[\\\\d,.]+[kKmM]?\\\\s*(?:/\\\\s*[\\\\d,.]+[kKmM]?\\\\s*)?tokens?$", "i")',
+    'ms-run-settings :text-matches("^[\\\\d,.]+[kKmM]?\\\\s*/\\\\s*[\\\\d,.]+[kKmM]?(?:\\\\s*tokens?)?$", "i")',
+    'aside :text-matches("^[\\\\d,.]+[kKmM]?\\\\s*/\\\\s*[\\\\d,.]+[kKmM]?(?:\\\\s*tokens?)?$", "i")',
   ],
 
   // Login / Sign-in indicators

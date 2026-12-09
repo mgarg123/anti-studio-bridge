@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AntiStudioBridgeError } from '@anti-studio-bridge/shared';
@@ -19,6 +20,13 @@ export interface ScanOptions {
   maxFileBytes?: number;
   maxFilesToScan?: number;
   includedFiles?: string[];
+  cachedSecretFilter?: Map<string, { mtimeMs: number; byteSize: number; hasSecretContent: boolean }>;
+  onSecretFileDetected?: (info: {
+    relativePath: string;
+    mtimeMs: number;
+    byteSize: number;
+    sha256: string;
+  }) => void;
 }
 
 const DEFAULT_MAX_FILE_BYTES = 512 * 1024;
@@ -93,7 +101,7 @@ export class RepositoryScanner {
           continue;
         }
 
-        const scanned = this.tryReadFile(absPath, relPath, maxFileBytes, warnings);
+        const scanned = this.tryReadFile(absPath, relPath, maxFileBytes, warnings, options);
         if (scanned) {
           files.push(scanned);
           seen.add(relPath);
@@ -130,7 +138,7 @@ export class RepositoryScanner {
         warnings.push(`Excluded secret/ignored file from included_files: ${rawInc}`);
         continue;
       }
-      const scanned = this.tryReadFile(absInc, incRel, maxFileBytes * 2, warnings);
+      const scanned = this.tryReadFile(absInc, incRel, maxFileBytes * 2, warnings, options);
       if (scanned) {
         files.push(scanned);
         seen.add(incRel);
@@ -145,10 +153,23 @@ export class RepositoryScanner {
     relPath: string,
     maxBytes: number,
     warnings: string[],
+    options?: ScanOptions,
   ): ScannedFile | null {
     const stat = fs.statSync(absPath);
     if (stat.size > maxBytes) {
       warnings.push(`Skipped oversized file (${stat.size} bytes): ${relPath}`);
+      return null;
+    }
+
+    // Fast stat() short-circuit for previously detected secret files
+    const cachedSecret = options?.cachedSecretFilter?.get(relPath);
+    if (
+      cachedSecret &&
+      cachedSecret.hasSecretContent &&
+      cachedSecret.mtimeMs === stat.mtimeMs &&
+      cachedSecret.byteSize === stat.size
+    ) {
+      warnings.push(`Excluded file containing private key material: ${relPath}`);
       return null;
     }
 
@@ -160,6 +181,12 @@ export class RepositoryScanner {
     const content = buffer.toString('utf8');
     if (this.pathFilter.isSecretContent(content)) {
       warnings.push(`Excluded file containing private key material: ${relPath}`);
+      options?.onSecretFileDetected?.({
+        relativePath: relPath,
+        mtimeMs: stat.mtimeMs,
+        byteSize: stat.size,
+        sha256: crypto.createHash('sha256').update(buffer).digest('hex'),
+      });
       return null;
     }
 
@@ -171,6 +198,7 @@ export class RepositoryScanner {
       absolutePath: absPath,
       extension: ext,
       byteSize: stat.size,
+      mtimeMs: stat.mtimeMs,
       lineCount,
       content,
       isTestFile: isTestPath(relPath),

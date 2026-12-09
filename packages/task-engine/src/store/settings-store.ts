@@ -30,6 +30,7 @@ export interface DefaultsConfig {
   actionTimeoutMs: number;
   generationTimeoutMs: number;
   defaultContextBudgetTokens: number;
+  contextUploadThresholdTokens?: number;
   selectedModel: string | null;
   selectedPreset: string | null;
   selectedSystemProfileId: string | null;
@@ -63,7 +64,8 @@ export class SettingsStore {
         actionTimeoutMs: 15_000,
         generationTimeoutMs: 300_000,
         defaultContextBudgetTokens: 64_000,
-        selectedModel: 'Gemini 4 Neon',
+        contextUploadThresholdTokens: 35_000,
+        selectedModel: 'auto:best-pro',
         selectedPreset: 'Best Quality',
         selectedSystemProfileId: 'senior-software-engineer',
         thinkingLevel: 'High',

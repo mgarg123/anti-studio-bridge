@@ -10,6 +10,7 @@ import {
 import {
   type ContextManifest,
   type GenerationResult,
+  type AttachmentInputItem,
   AntiStudioBridgeError,
   type AntiStudioPaths,
   MAX_ATTACHMENT_BYTES,
@@ -21,6 +22,29 @@ import {
   ensureDirExists,
   resolveSafeSubpath,
 } from '@anti-studio-bridge/shared';
+
+export const DEFAULT_CONTEXT_UPLOAD_THRESHOLD_TOKENS = 35_000;
+
+const MULTIMODAL_EXTRA_EXTENSIONS = [
+  '.pdf',
+  '.md',
+  '.csv',
+  '.mp3',
+  '.wav',
+  '.ogg',
+  '.m4a',
+  '.mp4',
+  '.webm',
+  '.mov',
+] as const;
+
+const BLOCKED_ATTACHMENT_BASENAME_RES: RegExp[] = [
+  /^\.env(?:\..+)?$/i,
+  /\.(?:pem|key|p12|pfx|crt|cer|jks|keystore)$/i,
+  /^(?:id_rsa|id_ed25519|id_dsa|id_ecdsa)(?:\.pub)?$/i,
+  /credentials.*\.json$/i,
+  /secrets?.*\.json$/i,
+];
 
 export interface PreparedTaskArtifactPaths {
   taskDir: string;
@@ -71,10 +95,22 @@ export class TaskArtifactStore {
     };
   }
 
+  public writeContextBundle(taskId: string, bundleContent: string): string {
+    const taskDir = this.getTaskDir(taskId);
+    ensureDirExists(taskDir);
+    const bundlePath = path.join(taskDir, 'context-bundle.md');
+    atomicWriteFileSync(bundlePath, bundleContent);
+    return bundlePath;
+  }
+
   /**
-   * Validates image attachments and copies them into `data/tasks/<taskId>/attachments/`.
+   * Validates multimodal attachments safely and copies them into `data/tasks/<taskId>/attachments/`.
    */
-  public stageAttachments(taskId: string, sourcePaths: string[]): string[] {
+  public stageAttachments(
+    taskId: string,
+    sourcePaths: AttachmentInputItem[],
+    options?: { repositoryRoot?: string | null },
+  ): string[] {
     if (sourcePaths.length === 0) {
       return [];
     }
@@ -85,20 +121,53 @@ export class TaskArtifactStore {
       );
     }
 
-    const validated = sourcePaths.map((rawPath) => {
-      const resolved = path.resolve(rawPath);
+    const supportedExtensions = new Set<string>([
+      ...SUPPORTED_IMAGE_EXTENSIONS,
+      ...MULTIMODAL_EXTRA_EXTENSIONS,
+    ]);
+    const repoRoot = options?.repositoryRoot ? path.resolve(options.repositoryRoot) : null;
+
+    const validated = sourcePaths.map((item) => {
+      const rawPath = typeof item === 'string' ? item : item.path;
+      const trimmed = rawPath.trim();
+      if (!trimmed || trimmed.includes('\0')) {
+        throw new AntiStudioBridgeError('INVALID_INPUT', `Invalid attachment path: ${rawPath}`);
+      }
+
+      let resolved: string;
+      if (!path.isAbsolute(trimmed) && repoRoot) {
+        resolved = resolveSafeSubpath(repoRoot, trimmed);
+      } else {
+        resolved = path.resolve(trimmed);
+      }
+
+      const baseName = path.basename(resolved);
+      if (BLOCKED_ATTACHMENT_BASENAME_RES.some((re) => re.test(baseName))) {
+        throw new AntiStudioBridgeError(
+          'INVALID_INPUT',
+          `Attachment "${rawPath}" is blocked by secret/credential safety rules.`,
+        );
+      }
+
       if (!fs.existsSync(resolved)) {
         throw new AntiStudioBridgeError('INVALID_INPUT', `Attachment file not found: ${rawPath}`);
       }
-      const stat = fs.statSync(resolved);
+      let realResolved = resolved;
+      if (!path.isAbsolute(trimmed) && repoRoot) {
+        const relPath = path.relative(repoRoot, resolved);
+        realResolved = assertRealpathWithinBase(repoRoot, relPath);
+      } else {
+        realResolved = fs.realpathSync(resolved);
+      }
+      const stat = fs.statSync(realResolved);
       if (!stat.isFile()) {
         throw new AntiStudioBridgeError('INVALID_INPUT', `Attachment path is not a file: ${rawPath}`);
       }
-      const ext = path.extname(resolved).toLowerCase();
-      if (!SUPPORTED_IMAGE_EXTENSIONS.includes(ext as (typeof SUPPORTED_IMAGE_EXTENSIONS)[number])) {
+      const ext = path.extname(realResolved).toLowerCase();
+      if (!supportedExtensions.has(ext)) {
         throw new AntiStudioBridgeError(
           'INVALID_INPUT',
-          `Unsupported image format "${ext || '(none)'}" for "${rawPath}". Supported formats: ${SUPPORTED_IMAGE_EXTENSIONS.join(', ')}.`,
+          `Unsupported attachment format "${ext || '(none)'}" for "${rawPath}". Supported formats: ${Array.from(supportedExtensions).join(', ')}.`,
         );
       }
       if (stat.size > MAX_ATTACHMENT_BYTES) {
@@ -107,7 +176,7 @@ export class TaskArtifactStore {
           `Attachment "${rawPath}" exceeds maximum size of ${Math.round(MAX_ATTACHMENT_BYTES / (1024 * 1024))} MB.`,
         );
       }
-      return { resolved, ext };
+      return { resolved: realResolved, ext };
     });
 
     const attachmentsDir = path.join(this.getTaskDir(taskId), 'attachments');

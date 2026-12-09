@@ -1,5 +1,9 @@
 import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
+import type {
+  CachedFileMetadata,
+  FileMetadataCache,
+} from '@anti-studio-bridge/context-engine';
 import {
   AntiStudioBridgeError,
   type TaskError,
@@ -26,6 +30,9 @@ interface TaskRow {
   context_manifest_path: string | null;
   context_summary_path: string | null;
   attachments_json: string | null;
+  reference_urls_json: string | null;
+  media_resolution: string | null;
+  context_bundle_path: string | null;
   result_path: string | null;
   patch_path: string | null;
   previous_task_id: string | null;
@@ -42,6 +49,7 @@ export type ContextLedgerFidelity = 'index' | 'skeleton' | 'sliced' | 'full';
 
 export interface ThreadContextLedgerEntry {
   threadKey: string;
+  chatUrl?: string | null;
   relativePath: string;
   fidelity: ContextLedgerFidelity;
   intervals: Array<[number, number]>;
@@ -52,6 +60,7 @@ export interface ThreadContextLedgerEntry {
 }
 
 export interface UpsertThreadLedgerEntryInput {
+  chatUrl?: string | null;
   relativePath: string;
   fidelity: ContextLedgerFidelity;
   intervals: Array<[number, number]>;
@@ -62,12 +71,31 @@ export interface UpsertThreadLedgerEntryInput {
 
 interface LedgerRow {
   thread_key: string;
+  chat_url: string | null;
   relative_path: string;
   fidelity: string;
   intervals_json: string;
   content_sha256: string;
   last_task_id: string;
   snapshot_text: string | null;
+  updated_at: string;
+}
+
+interface FileAstCacheRow {
+  repo_root: string;
+  rel_path: string;
+  mtime_ms: number;
+  size: number;
+  sha256: string;
+  extractor_version: string;
+  line_count: number;
+  estimated_tokens: number;
+  has_secret_content: number;
+  has_inline_redactions: number;
+  imports_json: string;
+  exported_symbols_json: string;
+  symbol_outline_json: string;
+  skeleton_text: string;
   updated_at: string;
 }
 
@@ -92,12 +120,15 @@ export interface CreateTaskInput {
   contextManifestPath: string | null;
   contextSummaryPath: string | null;
   attachments?: string[];
+  referenceUrls?: string[];
+  mediaResolution?: string | null;
+  contextBundlePath?: string | null;
   previousTaskId?: string | null;
   chatUrl?: string | null;
   submissionHash: string | null;
 }
 
-export class TaskStore {
+export class TaskStore implements FileMetadataCache {
   private readonly db: DatabaseSync;
 
   constructor(databasePath: string) {
@@ -185,6 +216,9 @@ export class TaskStore {
         context_manifest_path TEXT,
         context_summary_path TEXT,
         attachments_json TEXT,
+        reference_urls_json TEXT,
+        media_resolution TEXT,
+        context_bundle_path TEXT,
         result_path TEXT,
         patch_path TEXT,
         previous_task_id TEXT,
@@ -244,11 +278,28 @@ export class TaskStore {
         FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
       );
 
+      CREATE TABLE IF NOT EXISTS turn_token_telemetry (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        task_id TEXT NOT NULL,
+        turn_index INTEGER NOT NULL DEFAULT 0,
+        estimated_tokens INTEGER NOT NULL DEFAULT 0,
+        actual_tokens INTEGER,
+        token_delta INTEGER,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_turn_token_telemetry_task
+        ON turn_token_telemetry (task_id, turn_index);
+      CREATE INDEX IF NOT EXISTS idx_turn_token_telemetry_created
+        ON turn_token_telemetry (created_at DESC);
+
       CREATE INDEX IF NOT EXISTS idx_telemetry_created
         ON task_telemetry (created_at DESC);
 
       CREATE TABLE IF NOT EXISTS thread_context_ledger (
         thread_key TEXT NOT NULL,
+        chat_url TEXT,
         relative_path TEXT NOT NULL,
         fidelity TEXT NOT NULL,
         intervals_json TEXT NOT NULL,
@@ -261,10 +312,33 @@ export class TaskStore {
 
       CREATE INDEX IF NOT EXISTS idx_ledger_last_task
         ON thread_context_ledger (last_task_id);
+
+      CREATE TABLE IF NOT EXISTS file_ast_cache (
+        repo_root TEXT NOT NULL,
+        rel_path TEXT NOT NULL,
+        mtime_ms REAL NOT NULL,
+        size INTEGER NOT NULL,
+        sha256 TEXT NOT NULL,
+        extractor_version TEXT NOT NULL,
+        line_count INTEGER NOT NULL DEFAULT 0,
+        estimated_tokens INTEGER NOT NULL DEFAULT 0,
+        has_secret_content INTEGER NOT NULL DEFAULT 0,
+        has_inline_redactions INTEGER NOT NULL DEFAULT 0,
+        imports_json TEXT NOT NULL,
+        exported_symbols_json TEXT NOT NULL,
+        symbol_outline_json TEXT NOT NULL,
+        skeleton_text TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (repo_root, rel_path, mtime_ms, size, sha256, extractor_version)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_file_ast_cache_lookup
+        ON file_ast_cache (repo_root, rel_path, extractor_version, mtime_ms, size);
     `);
 
     this.ensureTaskColumns();
     this.ensureTelemetryColumns();
+    this.ensureLedgerColumns();
     this.backfillMissingTelemetry();
   }
 
@@ -275,6 +349,15 @@ export class TaskStore {
     const existing = new Set(columns.map((c) => c.name));
     if (!existing.has('attachments_json')) {
       this.db.exec('ALTER TABLE tasks ADD COLUMN attachments_json TEXT');
+    }
+    if (!existing.has('reference_urls_json')) {
+      this.db.exec('ALTER TABLE tasks ADD COLUMN reference_urls_json TEXT');
+    }
+    if (!existing.has('media_resolution')) {
+      this.db.exec('ALTER TABLE tasks ADD COLUMN media_resolution TEXT');
+    }
+    if (!existing.has('context_bundle_path')) {
+      this.db.exec('ALTER TABLE tasks ADD COLUMN context_bundle_path TEXT');
     }
     if (!existing.has('previous_task_id')) {
       this.db.exec('ALTER TABLE tasks ADD COLUMN previous_task_id TEXT');
@@ -310,6 +393,19 @@ export class TaskStore {
     if (!existing.has('estimated_tokens_saved')) {
       this.db.exec('ALTER TABLE task_telemetry ADD COLUMN estimated_tokens_saved INTEGER NOT NULL DEFAULT 0');
     }
+  }
+
+  private ensureLedgerColumns(): void {
+    const columns = this.db
+      .prepare('PRAGMA table_info(thread_context_ledger)')
+      .all() as Array<{ name: string }>;
+    const existing = new Set(columns.map((c) => c.name));
+    if (!existing.has('chat_url')) {
+      this.db.exec('ALTER TABLE thread_context_ledger ADD COLUMN chat_url TEXT');
+    }
+    this.db.exec(
+      'CREATE INDEX IF NOT EXISTS idx_ledger_chat_url ON thread_context_ledger (chat_url)',
+    );
   }
 
   private backfillMissingTelemetry(): void {
@@ -372,12 +468,14 @@ export class TaskStore {
         id, task_type, title, description, repository_root, status,
         selected_model, thinking_level, preset_name, system_profile_id,
         prompt_path, context_manifest_path, context_summary_path,
-        attachments_json, previous_task_id, chat_url, submission_hash, created_at, updated_at
+        attachments_json, reference_urls_json, media_resolution, context_bundle_path,
+        previous_task_id, chat_url, submission_hash, created_at, updated_at
       ) VALUES (
         @id, @taskType, @title, @description, @repositoryRoot, @status,
         @selectedModel, @thinkingLevel, @presetName, @systemProfileId,
         @promptPath, @contextManifestPath, @contextSummaryPath,
-        @attachmentsJson, @previousTaskId, @chatUrl, @submissionHash, @now, @now
+        @attachmentsJson, @referenceUrlsJson, @mediaResolution, @contextBundlePath,
+        @previousTaskId, @chatUrl, @submissionHash, @now, @now
       )
     `);
     const insertEvent = this.db.prepare(`
@@ -400,6 +498,9 @@ export class TaskStore {
         contextManifestPath: input.contextManifestPath ?? null,
         contextSummaryPath: input.contextSummaryPath ?? null,
         attachmentsJson: JSON.stringify(input.attachments ?? []),
+        referenceUrlsJson: JSON.stringify(input.referenceUrls ?? []),
+        mediaResolution: input.mediaResolution ?? null,
+        contextBundlePath: input.contextBundlePath ?? null,
         previousTaskId: input.previousTaskId ?? null,
         chatUrl: input.chatUrl ?? null,
         submissionHash: input.submissionHash ?? null,
@@ -560,46 +661,197 @@ export class TaskStore {
       .run(key, JSON.stringify(value), now);
   }
 
-  public getThreadLedger(threadKey: string): Map<string, ThreadContextLedgerEntry> {
+  public getCachedFileMetadataByStat(params: {
+    repoRoot: string;
+    relativePath: string;
+    mtimeMs: number;
+    byteSize: number;
+    extractorVersion: string;
+  }): CachedFileMetadata | null {
+    const row = this.db
+      .prepare(
+        `SELECT * FROM file_ast_cache
+         WHERE repo_root = ? AND rel_path = ? AND extractor_version = ? AND mtime_ms = ? AND size = ?
+         ORDER BY updated_at DESC LIMIT 1`,
+      )
+      .get(
+        path.resolve(params.repoRoot),
+        params.relativePath,
+        params.extractorVersion,
+        params.mtimeMs,
+        params.byteSize,
+      ) as FileAstCacheRow | undefined;
+    return row ? mapFileAstCacheRow(row) : null;
+  }
+
+  public getCachedFileMetadataBatch(params: {
+    repoRoot: string;
+    extractorVersion: string;
+  }): Map<string, CachedFileMetadata> {
     const rows = this.db
-      .prepare('SELECT * FROM thread_context_ledger WHERE thread_key = ?')
-      .all(threadKey) as unknown as LedgerRow[];
-    const map = new Map<string, ThreadContextLedgerEntry>();
+      .prepare(
+        `SELECT * FROM file_ast_cache
+         WHERE repo_root = ? AND extractor_version = ?
+         ORDER BY updated_at ASC`,
+      )
+      .all(path.resolve(params.repoRoot), params.extractorVersion) as unknown as FileAstCacheRow[];
+    const map = new Map<string, CachedFileMetadata>();
     for (const row of rows) {
-      map.set(row.relative_path, {
-        threadKey: row.thread_key,
-        relativePath: row.relative_path,
-        fidelity: parseLedgerFidelity(row.fidelity),
-        intervals: parseIntervalsJson(row.intervals_json),
-        contentSha256: row.content_sha256,
-        lastTaskId: row.last_task_id,
-        snapshotText: row.snapshot_text,
-        updatedAt: row.updated_at,
-      });
+      map.set(row.rel_path, mapFileAstCacheRow(row));
     }
     return map;
+  }
+
+  public upsertCachedFileMetadata(entries: CachedFileMetadata[]): void {
+    if (entries.length === 0) {
+      return;
+    }
+    const now = new Date().toISOString();
+    const deleteStaleStmt = this.db.prepare(
+      `DELETE FROM file_ast_cache
+       WHERE repo_root = @repoRoot
+         AND rel_path = @relativePath
+         AND extractor_version = @extractorVersion
+         AND NOT (mtime_ms = @mtimeMs AND size = @byteSize AND sha256 = @sha256)`,
+    );
+    const upsertStmt = this.db.prepare(`
+      INSERT INTO file_ast_cache (
+        repo_root, rel_path, mtime_ms, size, sha256, extractor_version,
+        line_count, estimated_tokens, has_secret_content, has_inline_redactions,
+        imports_json, exported_symbols_json, symbol_outline_json, skeleton_text, updated_at
+      ) VALUES (
+        @repoRoot, @relativePath, @mtimeMs, @byteSize, @sha256, @extractorVersion,
+        @lineCount, @estimatedTokens, @hasSecretContent, @hasInlineRedactions,
+        @importsJson, @exportedSymbolsJson, @symbolOutlineJson, @skeletonText, @now
+      )
+      ON CONFLICT(repo_root, rel_path, mtime_ms, size, sha256, extractor_version) DO UPDATE SET
+        line_count = excluded.line_count,
+        estimated_tokens = excluded.estimated_tokens,
+        has_secret_content = excluded.has_secret_content,
+        has_inline_redactions = excluded.has_inline_redactions,
+        imports_json = excluded.imports_json,
+        exported_symbols_json = excluded.exported_symbols_json,
+        symbol_outline_json = excluded.symbol_outline_json,
+        skeleton_text = excluded.skeleton_text,
+        updated_at = excluded.updated_at
+    `);
+
+    this.transaction(() => {
+      for (const entry of entries) {
+        const resolvedRoot = path.resolve(entry.repoRoot);
+        deleteStaleStmt.run({
+          repoRoot: resolvedRoot,
+          relativePath: entry.relativePath,
+          extractorVersion: entry.extractorVersion,
+          mtimeMs: entry.mtimeMs,
+          byteSize: entry.byteSize,
+          sha256: entry.sha256,
+        });
+        upsertStmt.run({
+          repoRoot: resolvedRoot,
+          relativePath: entry.relativePath,
+          mtimeMs: entry.mtimeMs,
+          byteSize: entry.byteSize,
+          sha256: entry.sha256,
+          extractorVersion: entry.extractorVersion,
+          lineCount: entry.lineCount,
+          estimatedTokens: entry.estimatedTokens,
+          hasSecretContent: entry.hasSecretContent ? 1 : 0,
+          hasInlineRedactions: entry.hasInlineRedactions ? 1 : 0,
+          importsJson: JSON.stringify(entry.imports),
+          exportedSymbolsJson: JSON.stringify(entry.exportedSymbols),
+          symbolOutlineJson: entry.symbolOutlineJson,
+          skeletonText: entry.skeletonText,
+          now,
+        });
+      }
+    });
+  }
+
+  public clearFileMetadataCache(repoRoot?: string): number {
+    const info = repoRoot
+      ? this.db.prepare('DELETE FROM file_ast_cache WHERE repo_root = ?').run(path.resolve(repoRoot))
+      : this.db.prepare('DELETE FROM file_ast_cache').run();
+    return Number(info.changes);
+  }
+
+  public findLatestTaskByChatUrl(chatUrl: string): TaskRecord | null {
+    const normalized = normalizeChatUrlKey(chatUrl);
+    if (!normalized) {
+      return null;
+    }
+    const row = this.db
+      .prepare(
+        `SELECT * FROM tasks
+         WHERE chat_url = ? OR chat_url = ? OR chat_url LIKE ?
+         ORDER BY updated_at DESC LIMIT 1`,
+      )
+      .get(chatUrl, normalized, `${normalized}?%`) as TaskRow | undefined;
+    return row ? this.mapRow(row) : null;
+  }
+
+  public bindThreadLedgerChatUrl(threadKey: string, chatUrl: string): number {
+    const normalized = normalizeChatUrlKey(chatUrl);
+    if (!normalized) {
+      return 0;
+    }
+    const info = this.db
+      .prepare('UPDATE thread_context_ledger SET chat_url = ? WHERE thread_key = ?')
+      .run(normalized, threadKey);
+    return Number(info.changes);
+  }
+
+  public getThreadLedgerByChatUrl(chatUrl: string): Map<string, ThreadContextLedgerEntry> {
+    const normalized = normalizeChatUrlKey(chatUrl);
+    if (!normalized) {
+      return new Map();
+    }
+    const rows = this.db
+      .prepare('SELECT * FROM thread_context_ledger WHERE chat_url = ? ORDER BY updated_at ASC')
+      .all(normalized) as unknown as LedgerRow[];
+    return mergeLedgerRows(rows);
+  }
+
+  public getThreadLedger(
+    threadKey: string,
+    chatUrl?: string | null,
+  ): Map<string, ThreadContextLedgerEntry> {
+    const normalizedChatUrl = normalizeChatUrlKey(chatUrl);
+    const rows = normalizedChatUrl
+      ? (this.db
+          .prepare(
+            'SELECT * FROM thread_context_ledger WHERE thread_key = ? OR chat_url = ? ORDER BY updated_at ASC',
+          )
+          .all(threadKey, normalizedChatUrl) as unknown as LedgerRow[])
+      : (this.db
+          .prepare('SELECT * FROM thread_context_ledger WHERE thread_key = ? ORDER BY updated_at ASC')
+          .all(threadKey) as unknown as LedgerRow[]);
+    return mergeLedgerRows(rows);
   }
 
   public upsertThreadLedgerEntries(
     threadKey: string,
     entries: UpsertThreadLedgerEntryInput[],
+    chatUrl?: string | null,
   ): void {
     if (entries.length === 0) {
       return;
     }
     const now = new Date().toISOString();
+    const defaultChatUrl = normalizeChatUrlKey(chatUrl);
     const selectExisting = this.db.prepare(
       'SELECT * FROM thread_context_ledger WHERE thread_key = ? AND relative_path = ?',
     );
     const upsertStmt = this.db.prepare(`
       INSERT INTO thread_context_ledger (
-        thread_key, relative_path, fidelity, intervals_json,
+        thread_key, chat_url, relative_path, fidelity, intervals_json,
         content_sha256, last_task_id, snapshot_text, updated_at
       ) VALUES (
-        @threadKey, @relativePath, @fidelity, @intervalsJson,
+        @threadKey, @chatUrl, @relativePath, @fidelity, @intervalsJson,
         @contentSha256, @lastTaskId, @snapshotText, @now
       )
       ON CONFLICT(thread_key, relative_path) DO UPDATE SET
+        chat_url = COALESCE(excluded.chat_url, thread_context_ledger.chat_url),
         fidelity = excluded.fidelity,
         intervals_json = excluded.intervals_json,
         content_sha256 = excluded.content_sha256,
@@ -627,8 +879,11 @@ export class TaskStore {
           }
         }
 
+        const entryChatUrl = normalizeChatUrlKey(entry.chatUrl) ?? defaultChatUrl ?? existing?.chat_url ?? null;
+
         upsertStmt.run({
           threadKey,
+          chatUrl: entryChatUrl,
           relativePath: entry.relativePath,
           fidelity: nextFidelity,
           intervalsJson: JSON.stringify(nextIntervals),
@@ -735,6 +990,70 @@ export class TaskStore {
       });
   }
 
+  public recordTurnTokenTelemetry(entry: {
+    taskId: string;
+    turnIndex: number;
+    estimatedTokens: number;
+    actualTokens?: number | null;
+    tokenDelta?: number | null;
+  }): void {
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO turn_token_telemetry (
+          task_id, turn_index, estimated_tokens, actual_tokens, token_delta, created_at
+        ) VALUES (
+          @taskId, @turnIndex, @estimatedTokens, @actualTokens, @tokenDelta, @now
+        )`,
+      )
+      .run({
+        taskId: entry.taskId,
+        turnIndex: Math.max(0, Math.floor(entry.turnIndex)),
+        estimatedTokens: Math.max(0, Math.round(entry.estimatedTokens)),
+        actualTokens:
+          typeof entry.actualTokens === 'number' && Number.isFinite(entry.actualTokens)
+            ? Math.max(0, Math.round(entry.actualTokens))
+            : null,
+        tokenDelta:
+          typeof entry.tokenDelta === 'number' && Number.isFinite(entry.tokenDelta)
+            ? Math.max(0, Math.round(entry.tokenDelta))
+            : null,
+        now,
+      });
+  }
+
+  public listTurnTokenTelemetry(sinceIso?: string): Array<{
+    id: number;
+    taskId: string;
+    turnIndex: number;
+    estimatedTokens: number;
+    actualTokens: number | null;
+    tokenDelta: number | null;
+    createdAt: string;
+  }> {
+    const rows = (
+      sinceIso
+        ? this.db
+            .prepare('SELECT * FROM turn_token_telemetry WHERE created_at >= ? ORDER BY created_at DESC, id DESC')
+            .all(sinceIso)
+        : this.db
+            .prepare('SELECT * FROM turn_token_telemetry ORDER BY created_at DESC, id DESC')
+            .all()
+    ) as Array<Record<string, unknown>>;
+
+    return rows.map((row) => ({
+      id: Number(row.id),
+      taskId: String(row.task_id),
+      turnIndex: Number(row.turn_index ?? 0),
+      estimatedTokens: Number(row.estimated_tokens ?? 0),
+      actualTokens:
+        row.actual_tokens === null || row.actual_tokens === undefined ? null : Number(row.actual_tokens),
+      tokenDelta:
+        row.token_delta === null || row.token_delta === undefined ? null : Number(row.token_delta),
+      createdAt: String(row.created_at),
+    }));
+  }
+
   public listTelemetry(sinceIso?: string): Array<{
     taskId: string;
     taskType: string;
@@ -832,6 +1151,9 @@ export class TaskStore {
       contextManifestPath: row.context_manifest_path,
       contextSummaryPath: row.context_summary_path,
       attachments: parseAttachmentsJson(row.attachments_json),
+      referenceUrls: parseAttachmentsJson(row.reference_urls_json),
+      mediaResolution: row.media_resolution ?? null,
+      contextBundlePath: row.context_bundle_path ?? null,
       resultPath: row.result_path,
       patchPath: row.patch_path,
       previousTaskId: row.previous_task_id ?? null,
@@ -844,6 +1166,88 @@ export class TaskStore {
       completedAt: row.completed_at,
     };
   }
+}
+
+export function normalizeChatUrlKey(chatUrl: string | null | undefined): string | null {
+  if (!chatUrl) {
+    return null;
+  }
+  const trimmed = chatUrl.trim();
+  if (!trimmed) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    const pathname = parsed.pathname.replace(/\/+$/, '');
+    return `${parsed.origin}${pathname}`;
+  } catch {
+    return trimmed.split('?')[0]?.replace(/\/+$/, '') ?? trimmed;
+  }
+}
+
+function mergeLedgerRows(rows: LedgerRow[]): Map<string, ThreadContextLedgerEntry> {
+  const map = new Map<string, ThreadContextLedgerEntry>();
+  for (const row of rows) {
+    const incoming: ThreadContextLedgerEntry = {
+      threadKey: row.thread_key,
+      chatUrl: row.chat_url ?? null,
+      relativePath: row.relative_path,
+      fidelity: parseLedgerFidelity(row.fidelity),
+      intervals: parseIntervalsJson(row.intervals_json),
+      contentSha256: row.content_sha256,
+      lastTaskId: row.last_task_id,
+      snapshotText: row.snapshot_text,
+      updatedAt: row.updated_at,
+    };
+    const prev = map.get(row.relative_path);
+    if (!prev) {
+      map.set(row.relative_path, incoming);
+      continue;
+    }
+    if (prev.contentSha256 === incoming.contentSha256) {
+      const fidelity =
+        FIDELITY_RANK[prev.fidelity] >= FIDELITY_RANK[incoming.fidelity]
+          ? prev.fidelity
+          : incoming.fidelity;
+      map.set(row.relative_path, {
+        ...incoming,
+        chatUrl: incoming.chatUrl ?? prev.chatUrl ?? null,
+        fidelity,
+        intervals: normalizeIntervalTuples([...prev.intervals, ...incoming.intervals]),
+        snapshotText: incoming.snapshotText ?? prev.snapshotText,
+      });
+    } else {
+      map.set(row.relative_path, incoming);
+    }
+  }
+  return map;
+}
+
+function mapFileAstCacheRow(row: FileAstCacheRow): CachedFileMetadata {
+  const safeParseStringArray = (raw: string): string[] => {
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  };
+  return {
+    repoRoot: row.repo_root,
+    relativePath: row.rel_path,
+    mtimeMs: Number(row.mtime_ms),
+    byteSize: Number(row.size),
+    sha256: row.sha256,
+    extractorVersion: row.extractor_version,
+    lineCount: Number(row.line_count),
+    estimatedTokens: Number(row.estimated_tokens),
+    hasSecretContent: row.has_secret_content === 1,
+    hasInlineRedactions: row.has_inline_redactions === 1,
+    imports: safeParseStringArray(row.imports_json),
+    exportedSymbols: safeParseStringArray(row.exported_symbols_json),
+    symbolOutlineJson: row.symbol_outline_json,
+    skeletonText: row.skeleton_text,
+  };
 }
 
 function parseAttachmentsJson(raw: string | null): string[] {

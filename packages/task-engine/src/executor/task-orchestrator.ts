@@ -16,15 +16,24 @@ import {
   formatPullResponsePrompt,
   parseContextPullRequest,
 } from '../protocol/context-request.js';
-import type { TaskArtifactStore } from '../store/artifacts.js';
+import {
+  buildContinuationPrompt,
+  detectOutputTruncation,
+  stitchContinuationChunks,
+} from '../protocol/continuation.js';
+import {
+  DEFAULT_CONTEXT_UPLOAD_THRESHOLD_TOKENS,
+  type TaskArtifactStore,
+} from '../store/artifacts.js';
 import type { SettingsStore } from '../store/settings-store.js';
 import type { TaskStore } from '../store/sqlite.js';
-import type { TaskManager } from './task-lifecycle.js';
+import { buildFileUploadCoverPrompt, type TaskManager } from './task-lifecycle.js';
 
 export interface PromptExecutionRequest {
   taskId: string;
   promptText: string;
   attachments?: string[];
+  referenceUrls?: string[];
   requestedModel: string | null;
   thinkingLevel: ThinkingLevel | null;
   systemInstructions: string | null;
@@ -52,6 +61,7 @@ export interface ContextRoundAuditEntry {
   fulfilledCount: number;
   deduplicatedCount: number;
   deniedCount: number;
+  droppedOverflowCount?: number;
   estimatedTokens: number;
   durationMs: number;
   error?: string;
@@ -66,6 +76,8 @@ export interface TaskOrchestrationInput {
   timeoutMs?: number;
   maxPullRounds?: number;
   maxRoundTokens?: number;
+  maxContinuationTurns?: number;
+  contextUploadThresholdTokens?: number;
   exploreFirst?: boolean;
   signal?: AbortSignal;
   onProgress?: (progress: number, total: number, message: string) => void;
@@ -81,6 +93,7 @@ export interface TaskOrchestrationResult {
 
 const DEFAULT_MAX_PULL_ROUNDS = 2;
 const DEFAULT_MAX_ROUND_TOKENS = 8_000;
+const DEFAULT_MAX_CONTINUATION_TURNS = 2;
 const MAX_TOTAL_PULL_TOKENS = 24_000;
 const MAX_LEDGER_SNAPSHOT_BYTES = 128 * 1024;
 
@@ -109,6 +122,9 @@ export class TaskOrchestrator {
       input.chatUrl ??
       task.chatUrl ??
       (task.previousTaskId ? (this.taskStore.getTask(task.previousTaskId)?.chatUrl ?? null) : null);
+    if (activeChatUrl) {
+      this.taskStore.bindThreadLedgerChatUrl(threadKey, activeChatUrl);
+    }
     const initialContinue =
       input.continueSession !== undefined
         ? input.continueSession
@@ -127,9 +143,52 @@ export class TaskOrchestrator {
     if (
       maxPullRounds > 0 &&
       currentPrompt.length > 0 &&
-      !currentPrompt.includes('anti-studio-context-request')
+      !currentPrompt.includes('\n## On-Demand Context Pull Protocol\n')
     ) {
-      currentPrompt = `${currentPrompt}\n\n${buildPullProtocolPreamble(maxPullRounds)}`;
+      currentPrompt = `${currentPrompt}\n\n${buildPullProtocolPreamble(maxPullRounds, {
+        maxRoundTokens,
+        maxTotalPullTokens: MAX_TOTAL_PULL_TOKENS,
+      })}`;
+    }
+
+    const referenceUrls = task.referenceUrls ?? [];
+    const effectiveTools: ToolToggles =
+      referenceUrls.length > 0
+        ? { ...settings.tools, urlContext: true }
+        : settings.tools;
+    const effectiveAdvanced: AdvancedRunSettings = task.mediaResolution
+      ? { ...settings.advanced, mediaResolution: task.mediaResolution }
+      : settings.advanced;
+
+    const round0Attachments = [...task.attachments];
+    const uploadThreshold =
+      input.contextUploadThresholdTokens ??
+      defaults.contextUploadThresholdTokens ??
+      DEFAULT_CONTEXT_UPLOAD_THRESHOLD_TOKENS;
+    const currentEstimatedTokens =
+      currentPrompt.length > 0 ? Math.max(1, Math.ceil(currentPrompt.length / 4)) : 0;
+    const alreadyHasBundle =
+      Boolean(task.contextBundlePath) ||
+      round0Attachments.some((p) => path.basename(p) === 'context-bundle.md');
+
+    if (uploadThreshold > 0 && !alreadyHasBundle && currentEstimatedTokens > uploadThreshold) {
+      const bundlePath = this.artifactStore.writeContextBundle(task.id, currentPrompt);
+      round0Attachments.push(bundlePath);
+      let coverPrompt = buildFileUploadCoverPrompt({
+        taskType: task.taskType,
+        taskDescription: task.description,
+        bundleFileName: path.basename(bundlePath),
+        estimatedTokens: currentEstimatedTokens,
+        fileCount: telemetryRow?.filesBundled ?? 0,
+        ...(referenceUrls.length > 0 ? { referenceUrls } : {}),
+      });
+      if (maxPullRounds > 0) {
+        coverPrompt = `${coverPrompt}\n\n${buildPullProtocolPreamble(maxPullRounds, {
+          maxRoundTokens,
+          maxTotalPullTokens: MAX_TOTAL_PULL_TOKENS,
+        })}`;
+      }
+      currentPrompt = coverPrompt;
     }
 
     const roundsAudit: ContextRoundAuditEntry[] = [];
@@ -157,12 +216,13 @@ export class TaskOrchestrator {
           {
             taskId: task.id,
             promptText: currentPrompt,
-            ...(round === 0 && task.attachments.length > 0 ? { attachments: task.attachments } : {}),
+            ...(round === 0 && round0Attachments.length > 0 ? { attachments: round0Attachments } : {}),
+            ...(round === 0 && referenceUrls.length > 0 ? { referenceUrls } : {}),
             requestedModel,
             thinkingLevel: roundThinkingLevel,
             systemInstructions,
-            tools: settings.tools,
-            advanced: settings.advanced,
+            tools: effectiveTools,
+            advanced: effectiveAdvanced,
             timeoutMs,
             newChat,
             ...((isFollowUpRound || initialContinue) && activeChatUrl
@@ -214,6 +274,7 @@ export class TaskOrchestrator {
         }
         if (result.chatUrl) {
           activeChatUrl = result.chatUrl;
+          this.taskStore.bindThreadLedgerChatUrl(threadKey, activeChatUrl);
         }
 
         if (maxPullRounds === 0 || round >= maxPullRounds || !task.repositoryRoot) {
@@ -261,7 +322,7 @@ export class TaskOrchestrator {
 
         const remainingTotalBudget = Math.max(256, MAX_TOTAL_PULL_TOKENS - totalPullTokens);
         const effectiveRoundBudget = Math.min(maxRoundTokens, remainingTotalBudget);
-        const priorLedger = this.taskStore.getThreadLedger(threadKey);
+        const priorLedger = this.taskStore.getThreadLedger(threadKey, activeChatUrl);
 
         const batch = this.contextResolver.resolveBatch({
           repositoryRoot: task.repositoryRoot,
@@ -287,16 +348,20 @@ export class TaskOrchestrator {
                   ? rec.snapshotText
                   : null,
             })),
+            activeChatUrl,
           );
         }
 
         roundsAudit.push({
           round: nextRound,
           reason: parsed.request.reason,
-          requestedCount: parsed.request.requests.length,
+          requestedCount: parsed.clamped?.originalCount ?? parsed.request.requests.length,
           fulfilledCount: batch.fulfilledCount,
           deduplicatedCount: batch.deduplicatedCount,
           deniedCount: batch.deniedCount,
+          ...(parsed.clamped && parsed.clamped.droppedOverflowCount > 0
+            ? { droppedOverflowCount: parsed.clamped.droppedOverflowCount }
+            : {}),
           estimatedTokens: batch.totalEstimatedTokens,
           durationMs: Date.now() - roundStart,
           timestamp: new Date().toISOString(),
@@ -310,6 +375,7 @@ export class TaskOrchestrator {
           reason: parsed.request.reason,
           batch,
           isFinalRound: forceFinal,
+          ...(parsed.clamped ? { clamped: parsed.clamped } : {}),
         });
         this.taskManager.markResubmitting(
           task.id,
@@ -325,11 +391,104 @@ export class TaskOrchestrator {
         throw new AntiStudioBridgeError('EXTRACTION_FAILED', `No generation result produced for task ${task.id}`);
       }
 
+      const maxContinuationTurns = Math.max(
+        0,
+        Math.min(4, input.maxContinuationTurns ?? DEFAULT_MAX_CONTINUATION_TURNS),
+      );
+      let stitchedResponse = finalResult.responseText;
+      let latestFinishReason = finalResult.finishReason;
+      let latestActualTokens: number | null =
+        typeof finalResult.actualTokens === 'number' ? finalResult.actualTokens : null;
+      let continuationCount = 0;
+      const mergedWarnings = [...finalResult.appliedSettings.warnings];
+
+      while (continuationCount < maxContinuationTurns) {
+        const truncation = detectOutputTruncation(stitchedResponse, latestFinishReason);
+        if (!truncation.truncated) {
+          break;
+        }
+        if (input.signal?.aborted) {
+          throw new AntiStudioBridgeError('TASK_CANCELLED', 'Task was cancelled before continuation turn.');
+        }
+
+        continuationCount += 1;
+        const continuationPrompt = buildContinuationPrompt(stitchedResponse, truncation);
+        input.onProgress?.(
+          Math.min(95, 85 + continuationCount * 4),
+          100,
+          `Continuing truncated AI Studio response (${continuationCount}/${maxContinuationTurns})`,
+        );
+
+        const contResult = await input.browserClient.executePrompt(
+          {
+            taskId: task.id,
+            promptText: continuationPrompt,
+            requestedModel,
+            thinkingLevel: configuredThinkingLevel,
+            systemInstructions,
+            tools: effectiveTools,
+            advanced: effectiveAdvanced,
+            timeoutMs,
+            newChat: false,
+            ...(activeChatUrl ? { targetChatUrl: activeChatUrl } : {}),
+            threadKey,
+            ...(input.signal ? { signal: input.signal } : {}),
+          },
+          (activeModel) => {
+            this.taskManager.markGenerating(task.id, activeModel);
+          },
+          (_phase, activeModel) => {
+            this.taskManager.markGenerating(task.id, activeModel);
+          },
+        );
+
+        totalDurationMs += contResult.durationMs;
+        if (typeof contResult.actualTokens === 'number') {
+          latestActualTokens = contResult.actualTokens;
+        }
+        if (typeof contResult.tokenDelta === 'number' && contResult.tokenDelta > 0) {
+          cumulativeTokenDelta += contResult.tokenDelta;
+        }
+        this.taskStore.recordTurnTokenTelemetry({
+          taskId: task.id,
+          turnIndex: roundsAudit.length + continuationCount,
+          estimatedTokens: Math.max(1, Math.ceil(continuationPrompt.length / 4)),
+          actualTokens: contResult.actualTokens ?? null,
+          tokenDelta: contResult.tokenDelta ?? null,
+        });
+        if (contResult.chatUrl) {
+          activeChatUrl = contResult.chatUrl;
+        }
+        latestFinishReason = contResult.finishReason;
+        mergedWarnings.push(...contResult.appliedSettings.warnings);
+
+        const nextStitched = stitchContinuationChunks(
+          stitchedResponse,
+          contResult.responseText,
+          truncation.openFenceLanguage,
+        );
+        if (nextStitched === stitchedResponse) {
+          mergedWarnings.push(
+            `Auto-continue turn ${continuationCount} produced no additional content after truncation (${truncation.reason}).`,
+          );
+          break;
+        }
+        stitchedResponse = nextStitched;
+      }
+
       const mergedResult: GenerationResult = {
         ...finalResult,
+        responseText: stitchedResponse,
+        appliedSettings: {
+          ...finalResult.appliedSettings,
+          warnings: Array.from(new Set(mergedWarnings)),
+        },
         durationMs: totalDurationMs,
+        ...(latestActualTokens !== null ? { actualTokens: latestActualTokens } : {}),
         ...(cumulativeTokenDelta > 0 ? { tokenDelta: cumulativeTokenDelta } : {}),
         ...(activeChatUrl ? { chatUrl: activeChatUrl } : {}),
+        ...(latestFinishReason ? { finishReason: latestFinishReason } : {}),
+        ...(continuationCount > 0 ? { continuationCount } : {}),
       };
 
       let roundsArtifactPath: string | null = null;
@@ -339,14 +498,27 @@ export class TaskOrchestrator {
       }
 
       const completed = this.taskManager.completeTask(task.id, mergedResult);
-      if (roundsAudit.length > 0) {
+      const existingTelemetry = this.taskStore.listTelemetry().find((r) => r.taskId === completed.id);
+      const estimatedPromptTokens = existingTelemetry?.estimatedPromptTokens ?? 0;
+      if (estimatedPromptTokens > 0 || latestActualTokens !== null) {
+        this.taskStore.recordTurnTokenTelemetry({
+          taskId: completed.id,
+          turnIndex: 0,
+          estimatedTokens: estimatedPromptTokens,
+          actualTokens: finalResult.actualTokens ?? null,
+          tokenDelta: finalResult.tokenDelta ?? null,
+        });
+      }
+      if (roundsAudit.length > 0 || latestActualTokens !== null) {
         this.taskStore.upsertTelemetry({
           taskId: completed.id,
           taskType: completed.taskType,
           modelUsed: completed.selectedModel,
           thinkingLevel: completed.thinkingLevel,
           status: completed.status,
-          pullRounds: roundsAudit.length,
+          ...(roundsAudit.length > 0 ? { pullRounds: roundsAudit.length } : {}),
+          ...(latestActualTokens !== null ? { actualTokens: latestActualTokens } : {}),
+          ...(typeof mergedResult.tokenDelta === 'number' ? { tokenDelta: mergedResult.tokenDelta } : {}),
         });
       }
 

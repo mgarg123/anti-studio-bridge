@@ -1,5 +1,7 @@
+import crypto from 'node:crypto';
 import type { Page } from 'playwright';
 import {
+  AI_STUDIO_PLAYGROUND_URL,
   type AdvancedRunSettings,
   type AppliedBrowserSettings,
   type BrowserHealthStatus,
@@ -11,13 +13,34 @@ import {
   type ToolToggles,
   createLogger,
 } from '@anti-studio-bridge/shared';
-import { ResponseExtractor } from '../extraction/response-extractor.js';
+import {
+  ResponseExtractor,
+  attachRateLimitResponseObserver,
+  ensureClipboardSpyInstalled,
+} from '../extraction/response-extractor.js';
 import { AiStudioNavigator, isResumableAiStudioChatUrl } from '../navigation/navigator.js';
 import { BrowserSessionManager, type BrowserSessionOptions } from '../session/profile-manager.js';
 import { AiStudioSettingsManager } from '../settings/settings-manager.js';
 import { PromptSubmitter } from '../submission/prompt-submitter.js';
 import { AiStudioModelManager } from './model-manager.js';
 import { AI_STUDIO_SELECTORS, findFirstVisibleLocator } from './selectors.js';
+
+export interface AppliedSettingsFingerprint {
+  urlKey: string;
+  selectedModel: string | null;
+  thinkingLevel: ThinkingLevel | null;
+  systemInstructionsHash: string | null;
+  toolsSignature: string;
+  advancedSignature: string;
+}
+
+interface TabSettingsCacheEntry {
+  requestedModel: string | null;
+  fingerprint: AppliedSettingsFingerprint;
+  appliedSettings: AppliedBrowserSettings;
+}
+
+const MAX_CONTEXT_TABS_FOR_STANDBY = 4;
 
 export interface SelectorHealthReport {
   overallOk: boolean;
@@ -33,6 +56,7 @@ export interface ExecutePromptRequest {
   taskId: string;
   promptText: string;
   attachments?: string[];
+  referenceUrls?: string[];
   requestedModel: string | null;
   thinkingLevel: ThinkingLevel | null;
   systemInstructions: string | null;
@@ -82,6 +106,11 @@ export class AiStudioClient implements AiStudioBrowserClient {
   private waiterCount = 0;
   private idleTimer: NodeJS.Timeout | null = null;
   private suppressIdleClose = false;
+  private readonly playgroundUrl: string;
+  private tabSettingsCache = new WeakMap<Page, TabSettingsCacheEntry>();
+  private readonly claimedThreadPages = new Map<string, Page>();
+  private standbyPage: Page | null = null;
+  private warmingStandby: Promise<void> | null = null;
   private lastKnownHealth: Pick<
     BrowserHealthStatus,
     'currentUrl' | 'authState' | 'pageState' | 'selectedModel' | 'availableThinkingLevels'
@@ -91,6 +120,7 @@ export class AiStudioClient implements AiStudioBrowserClient {
     sessionOptions: BrowserSessionOptions,
     aiStudioUrl?: string,
   ) {
+    this.playgroundUrl = aiStudioUrl ?? AI_STUDIO_PLAYGROUND_URL;
     this.session = new BrowserSessionManager(sessionOptions);
     this.navigator = new AiStudioNavigator(aiStudioUrl);
     this.modelManager = new AiStudioModelManager();
@@ -149,6 +179,7 @@ export class AiStudioClient implements AiStudioBrowserClient {
         { idleTimeoutMs },
         'Closing idle Chrome browser context to release profile lock',
       );
+      this.resetTabCaches();
       void this.session.close().catch((err) => {
         logger.warn({ err }, 'Error closing idle browser context');
       });
@@ -368,7 +399,8 @@ export class AiStudioClient implements AiStudioBrowserClient {
       const page = await this.ensurePlaygroundWithRecovery(false);
       let selectedModel = await this.modelManager.getSelectedModel(page);
       if (requestedModel) {
-        selectedModel = await this.modelManager.selectModel(page, requestedModel);
+        const selection = await this.modelManager.selectModelWithDetails(page, requestedModel);
+        selectedModel = selection.selectedModel;
       }
       return this.settingsManager.discoverRunSettings(page, selectedModel);
     });
@@ -384,16 +416,36 @@ export class AiStudioClient implements AiStudioBrowserClient {
     return this.withBrowserLock('applySettingsLive', async () => {
       const page = await this.ensurePlaygroundWithRecovery(false);
       let selectedModel = await this.modelManager.getSelectedModel(page);
+      let modelWarning: string | undefined;
+      const urlKey = normalizeTabUrlKey(page.url());
       if (request.requestedModel) {
-        selectedModel = await this.modelManager.selectModel(page, request.requestedModel);
+        const selection = await this.modelManager.selectModelWithDetails(page, request.requestedModel);
+        selectedModel = selection.selectedModel;
+        modelWarning = selection.warning;
       }
-      return this.settingsManager.applySettings(page, {
+      const applied = await this.settingsManager.applySettings(page, {
         selectedModel,
         thinkingLevel: request.thinkingLevel,
         systemInstructions: request.systemInstructions,
         tools: request.tools,
         advanced: request.advanced,
       });
+      if (modelWarning) {
+        applied.warnings = [modelWarning, ...applied.warnings];
+      }
+      this.tabSettingsCache.set(page, {
+        requestedModel: request.requestedModel,
+        fingerprint: computeSettingsFingerprint({
+          urlKey,
+          selectedModel,
+          thinkingLevel: request.thinkingLevel,
+          systemInstructions: request.systemInstructions,
+          tools: request.tools,
+          advanced: request.advanced,
+        }),
+        appliedSettings: cloneAppliedSettings(applied),
+      });
+      return applied;
     });
   }
 
@@ -415,7 +467,17 @@ export class AiStudioClient implements AiStudioBrowserClient {
           request.targetChatUrl,
           request.threadKey,
         );
-        return this.executeOnPage(page, request, startedAt, onGenerationStarted, onPhaseChange);
+        const result = await this.executeOnPage(
+          page,
+          request,
+          startedAt,
+          onGenerationStarted,
+          onPhaseChange,
+        );
+        if (page.url().startsWith('https://aistudio.google.com') && !this.suppressIdleClose) {
+          void this.warmStandbyTab(page).catch(() => undefined);
+        }
+        return result;
       },
       request.signal,
     );
@@ -435,38 +497,119 @@ export class AiStudioClient implements AiStudioBrowserClient {
       throw new AntiStudioBridgeError('TASK_CANCELLED', 'Task was cancelled before execution.');
     }
 
+    const urlKey = normalizeTabUrlKey(page.url());
+    const cached = request.newChat === true ? undefined : this.tabSettingsCache.get(page);
     let selectedModel: string | null = await this.modelManager.getSelectedModel(page);
+    let modelWarning: string | undefined;
 
     if (request.requestedModel) {
-      selectedModel = await this.modelManager.selectModel(page, request.requestedModel);
+      const canReuseCachedModel =
+        Boolean(cached) &&
+        cached!.fingerprint.urlKey === urlKey &&
+        cached!.requestedModel === request.requestedModel &&
+        selectedModel !== null &&
+        selectedModel.trim().toLowerCase() === (cached!.fingerprint.selectedModel ?? '').toLowerCase();
+      if (!canReuseCachedModel) {
+        const selection = await this.modelManager.selectModelWithDetails(page, request.requestedModel);
+        selectedModel = selection.selectedModel;
+        modelWarning = selection.warning;
+      }
     }
 
-    const appliedSettings = await this.settingsManager.applySettings(page, {
+    const referenceUrls = (request.referenceUrls ?? [])
+      .map((u) => u.trim())
+      .filter((u) => u.length > 0);
+    const effectiveTools: ToolToggles | undefined =
+      referenceUrls.length > 0
+        ? { ...(request.tools ?? {}), urlContext: true }
+        : request.tools;
+    let effectivePromptText = request.promptText;
+    if (referenceUrls.length > 0) {
+      const missingUrls = referenceUrls.filter((u) => !effectivePromptText.includes(u));
+      if (missingUrls.length > 0) {
+        const urlSection = ['## Reference URLs', ...missingUrls.map((u) => `- ${u}`)].join('\n');
+        effectivePromptText =
+          effectivePromptText.trim().length > 0 ? `${effectivePromptText}\n\n${urlSection}` : urlSection;
+      }
+    }
+
+    const desiredFingerprint = computeSettingsFingerprint({
+      urlKey,
+      selectedModel,
       thinkingLevel: request.thinkingLevel,
       systemInstructions: request.systemInstructions,
-      selectedModel,
-      tools: request.tools,
+      tools: effectiveTools,
       advanced: request.advanced,
     });
 
+    let appliedSettings: AppliedBrowserSettings;
+    if (cached && areSettingsFingerprintsEqual(cached.fingerprint, desiredFingerprint)) {
+      logger.debug(
+        { taskId: request.taskId, urlKey, selectedModel },
+        'Tab settings unchanged; skipping Run Settings & System Instructions drawers',
+      );
+      appliedSettings = cloneAppliedSettings(cached.appliedSettings);
+      appliedSettings.warnings = [];
+    } else {
+      appliedSettings = await this.settingsManager.applySettings(page, {
+        thinkingLevel: request.thinkingLevel,
+        systemInstructions: request.systemInstructions,
+        selectedModel,
+        tools: effectiveTools,
+        advanced: request.advanced,
+      });
+      this.tabSettingsCache.set(page, {
+        requestedModel: request.requestedModel,
+        fingerprint: desiredFingerprint,
+        appliedSettings: cloneAppliedSettings(appliedSettings),
+      });
+    }
+    if (modelWarning) {
+      appliedSettings.warnings = [modelWarning, ...appliedSettings.warnings];
+    }
+
+    await ensureClipboardSpyInstalled(page);
     const tokensBefore = await this.extractor.extractTokenCount(page);
-    const submission = await this.submitter.submitPrompt(
-      page,
-      request.promptText,
-      request.signal,
-      request.attachments ?? [],
-    );
-    onGenerationStarted?.(selectedModel);
+    const rateLimitObserver = attachRateLimitResponseObserver(page);
+    let extracted: Awaited<ReturnType<ResponseExtractor['waitForCompletionAndExtract']>>;
+    try {
+      const submission = await this.submitter.submitPrompt(
+        page,
+        effectivePromptText,
+        request.signal,
+        request.attachments ?? [],
+      );
+      onGenerationStarted?.(selectedModel);
 
-    const extracted = await this.extractor.waitForCompletionAndExtract(
-      page,
-      submission.previousTurnCount,
-      request.timeoutMs ?? 300_000,
-      request.signal,
-      (phase) => onPhaseChange?.(phase, selectedModel),
-    );
+      extracted = await this.extractor.waitForCompletionAndExtract(
+        page,
+        submission.previousTurnCount,
+        request.timeoutMs ?? 300_000,
+        request.signal,
+        (phase) => onPhaseChange?.(phase, selectedModel),
+        rateLimitObserver.state,
+      );
+    } catch (err) {
+      if (rateLimitObserver.state.error) {
+        throw rateLimitObserver.state.error;
+      }
+      throw err;
+    } finally {
+      rateLimitObserver.dispose();
+    }
 
-    const tokensAfter = await this.extractor.extractTokenCount(page);
+    if (extracted.extractionSource) {
+      appliedSettings.extractionSource = extracted.extractionSource;
+    }
+
+    if (extracted.finishReason === 'SAFETY' || extracted.finishReason === 'RECITATION') {
+      const reasonWarning = `AI Studio stopped generation early (${extracted.finishReason})${
+        extracted.finishReasonBanner ? `: ${extracted.finishReasonBanner}` : ''
+      }.`;
+      appliedSettings.warnings = [...appliedSettings.warnings, reasonWarning];
+    }
+
+    const tokensAfter = await this.extractor.waitForUpdatedTokenCount(page, tokensBefore);
     const tokenDelta =
       tokensAfter !== null
         ? tokensBefore !== null && tokensAfter >= tokensBefore
@@ -479,6 +622,15 @@ export class AiStudioClient implements AiStudioBrowserClient {
       finalUrl = await this.tryAutoSavePromptUrl(page, `anti-studio-${request.taskId}`);
     }
     const chatUrl = isResumableAiStudioChatUrl(finalUrl) ? finalUrl : null;
+
+    // Keep the settings cache bound to the post-save thread URL so follow-up pull rounds hit cache
+    const savedCache = this.tabSettingsCache.get(page);
+    if (savedCache) {
+      const finalUrlKey = normalizeTabUrlKey(finalUrl);
+      if (finalUrlKey !== savedCache.fingerprint.urlKey) {
+        savedCache.fingerprint = { ...savedCache.fingerprint, urlKey: finalUrlKey };
+      }
+    }
 
     const durationMs = Date.now() - startedAt;
     logger.info(
@@ -498,6 +650,8 @@ export class AiStudioClient implements AiStudioBrowserClient {
       actualTokens: tokensAfter,
       tokenDelta,
       chatUrl,
+      ...(extracted.finishReason ? { finishReason: extracted.finishReason } : {}),
+      ...(extracted.extractionSource ? { extractionSource: extracted.extractionSource } : {}),
     };
   }
 
@@ -580,6 +734,80 @@ export class AiStudioClient implements AiStudioBrowserClient {
     }
   }
 
+  public invalidateTabSettingsCache(page?: Page): void {
+    if (page) {
+      this.tabSettingsCache.delete(page);
+    } else {
+      this.tabSettingsCache = new WeakMap<Page, TabSettingsCacheEntry>();
+    }
+  }
+
+  /**
+   * Pre-warms a single idle `/prompts/new_chat` standby tab in the active browser context
+   * so the next fresh task avoids cold navigation latency.
+   */
+  public async warmStandbyTab(referencePage?: Page): Promise<boolean> {
+    if (this.standbyPage && !this.standbyPage.isClosed()) {
+      return true;
+    }
+    if (this.warmingStandby) {
+      await this.warmingStandby;
+      return Boolean(this.standbyPage && !this.standbyPage.isClosed());
+    }
+
+    const run = (async () => {
+      try {
+        const ctx =
+          referencePage && typeof referencePage.context === 'function'
+            ? referencePage.context()
+            : null;
+        if (!ctx || typeof ctx.newPage !== 'function') {
+          return;
+        }
+        const existingPages = typeof ctx.pages === 'function' ? ctx.pages() : [];
+        if (existingPages.length >= MAX_CONTEXT_TABS_FOR_STANDBY) {
+          return;
+        }
+        const standby = await ctx.newPage();
+        standby.once('close', () => {
+          if (this.standbyPage === standby) {
+            this.standbyPage = null;
+          }
+        });
+        await standby.goto(this.playgroundUrl, { waitUntil: 'domcontentloaded' });
+        await ensureClipboardSpyInstalled(standby);
+        if (!standby.isClosed()) {
+          this.standbyPage = standby;
+          logger.debug({ url: standby.url() }, 'Pre-warmed standby AI Studio new_chat tab');
+        }
+      } catch (err) {
+        logger.debug({ err }, 'Best-effort warm standby tab creation skipped');
+      } finally {
+        this.warmingStandby = null;
+      }
+    })();
+
+    this.warmingStandby = run;
+    await run;
+    return Boolean(this.standbyPage && !this.standbyPage.isClosed());
+  }
+
+  private takeWarmStandbyPage(): Page | null {
+    const candidate = this.standbyPage;
+    this.standbyPage = null;
+    if (!candidate || candidate.isClosed()) {
+      return null;
+    }
+    return candidate;
+  }
+
+  private resetTabCaches(): void {
+    this.tabSettingsCache = new WeakMap<Page, TabSettingsCacheEntry>();
+    this.claimedThreadPages.clear();
+    this.standbyPage = null;
+    this.warmingStandby = null;
+  }
+
   /**
    * Attempts pre-submission recovery once if the persistent browser context crashed or closed.
    */
@@ -590,14 +818,39 @@ export class AiStudioClient implements AiStudioBrowserClient {
   ): Promise<Page> {
     this.suppressIdleClose = false;
     try {
-      const page = threadKey
-        ? await this.session.getPageForThread(threadKey)
-        : await this.session.getPage();
+      let page: Page | null = null;
+      if (forceNewChat && !targetChatUrl) {
+        page = this.takeWarmStandbyPage();
+        if (page && threadKey) {
+          const claimed = page;
+          this.claimedThreadPages.set(threadKey, claimed);
+          claimed.once('close', () => {
+            if (this.claimedThreadPages.get(threadKey) === claimed) {
+              this.claimedThreadPages.delete(threadKey);
+            }
+          });
+        }
+      } else if (threadKey) {
+        const claimed = this.claimedThreadPages.get(threadKey);
+        if (claimed && !claimed.isClosed()) {
+          page = claimed;
+        }
+      }
+
+      if (!page) {
+        page = threadKey
+          ? await this.session.getPageForThread(threadKey)
+          : await this.session.getPage();
+      }
+      if (forceNewChat) {
+        this.tabSettingsCache.delete(page);
+      }
       await this.navigator.ensurePlayground(page, forceNewChat, targetChatUrl);
       return page;
     } catch (err) {
       if (isRecoverableBrowserCrash(err)) {
         logger.warn({ err }, 'Browser context closed unexpectedly; attempting single recovery launch');
+        this.resetTabCaches();
         await this.session.close().catch(() => undefined);
         const page = threadKey
           ? await this.session.getPageForThread(threadKey)
@@ -612,12 +865,91 @@ export class AiStudioClient implements AiStudioBrowserClient {
   public async close(): Promise<void> {
     this.clearIdleTimer();
     this.suppressIdleClose = false;
+    this.resetTabCaches();
     await this.session.close();
   }
 
   public async disconnect(): Promise<void> {
     await this.close();
   }
+}
+
+export function normalizeTabUrlKey(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch {
+    return rawUrl.split('?')[0] ?? rawUrl;
+  }
+}
+
+function canonicalizeForSignature(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((v) => canonicalizeForSignature(v));
+  }
+  if (value && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== undefined)
+      .sort(([a], [b]) => a.localeCompare(b));
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of entries) {
+      out[k] = canonicalizeForSignature(v);
+    }
+    return out;
+  }
+  return value;
+}
+
+export function computeSettingsFingerprint(params: {
+  urlKey: string;
+  selectedModel: string | null;
+  thinkingLevel: ThinkingLevel | null;
+  systemInstructions: string | null;
+  tools?: ToolToggles;
+  advanced?: AdvancedRunSettings;
+}): AppliedSettingsFingerprint {
+  const normalizedSys = params.systemInstructions?.trim() ?? '';
+  const systemInstructionsHash =
+    normalizedSys.length > 0
+      ? crypto.createHash('sha256').update(normalizedSys).digest('hex')
+      : null;
+  return {
+    urlKey: normalizeTabUrlKey(params.urlKey),
+    selectedModel: params.selectedModel ? params.selectedModel.trim().toLowerCase() : null,
+    thinkingLevel: params.thinkingLevel ?? null,
+    systemInstructionsHash,
+    toolsSignature: JSON.stringify(canonicalizeForSignature(params.tools ?? {})),
+    advancedSignature: JSON.stringify(canonicalizeForSignature(params.advanced ?? {})),
+  };
+}
+
+export function areSettingsFingerprintsEqual(
+  a: AppliedSettingsFingerprint,
+  b: AppliedSettingsFingerprint,
+): boolean {
+  return (
+    a.urlKey === b.urlKey &&
+    a.selectedModel === b.selectedModel &&
+    a.thinkingLevel === b.thinkingLevel &&
+    a.systemInstructionsHash === b.systemInstructionsHash &&
+    a.toolsSignature === b.toolsSignature &&
+    a.advancedSignature === b.advancedSignature
+  );
+}
+
+function cloneAppliedSettings(settings: AppliedBrowserSettings): AppliedBrowserSettings {
+  return {
+    ...settings,
+    availableThinkingLevels: [...settings.availableThinkingLevels],
+    toolsApplied: { ...settings.toolsApplied },
+    advancedApplied: {
+      ...settings.advancedApplied,
+      ...(settings.advancedApplied.stopSequences
+        ? { stopSequences: [...settings.advancedApplied.stopSequences] }
+        : {}),
+    },
+    warnings: [...settings.warnings],
+  };
 }
 
 function isRecoverableBrowserCrash(err: unknown): boolean {

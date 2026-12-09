@@ -121,8 +121,13 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
           ...(input.included_files ? { includedFiles: input.included_files } : {}),
           ...(input.excluded_files ? { excludedFiles: input.excluded_files } : {}),
           ...(input.attachments ? { attachments: input.attachments } : {}),
+          ...(input.reference_urls ? { referenceUrls: input.reference_urls } : {}),
           ...(effectiveBudget ? { contextBudget: effectiveBudget } : {}),
+          ...(input.context_upload_threshold_tokens !== undefined
+            ? { contextUploadThresholdTokens: input.context_upload_threshold_tokens }
+            : {}),
           ...(input.previous_task_id ? { previousTaskId: input.previous_task_id } : {}),
+          ...(input.chat_url ? { chatUrl: input.chat_url } : {}),
           contextMode: input.context_mode,
           sliceLargeFiles: input.slice_large_files,
           strictIncludedOnly: input.strict_included_only,
@@ -149,6 +154,19 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
           ...(prepared.task.attachments.length > 0
             ? { attachments: prepared.task.attachments.map((p) => path.basename(p)) }
             : {}),
+          ...(prepared.task.contextBundlePath
+            ? {
+                contextBundledAsFile: true,
+                contextBundleFile: path.basename(prepared.task.contextBundlePath),
+              }
+            : {}),
+          ...(prepared.task.referenceUrls && prepared.task.referenceUrls.length > 0
+            ? {
+                referenceUrls: prepared.task.referenceUrls,
+                urlContextAutoEnabled: true,
+              }
+            : {}),
+          ...(prepared.task.mediaResolution ? { mediaResolution: prepared.task.mediaResolution } : {}),
           warnings: prepared.manifest.warnings,
         });
       } catch (err) {

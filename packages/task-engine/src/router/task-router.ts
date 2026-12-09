@@ -1,6 +1,6 @@
 import type { TaskType, ThinkingLevel } from '@anti-studio-bridge/shared';
 
-export const DEFAULT_PRIORITY_MODEL = 'Gemini 4 Neon';
+export const DEFAULT_PRIORITY_MODEL = 'auto:best-pro';
 
 export interface RouteTaskInput {
   taskType: TaskType;

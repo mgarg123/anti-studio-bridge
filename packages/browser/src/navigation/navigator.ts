@@ -37,6 +37,21 @@ export function isResumableAiStudioChatUrl(url: string | null | undefined): url 
   }
 }
 
+export function isNewChatAiStudioUrl(url: string | null | undefined): boolean {
+  if (!url) {
+    return false;
+  }
+  try {
+    const parsed = new URL(url);
+    return (
+      parsed.origin === 'https://aistudio.google.com' &&
+      parsed.pathname.startsWith('/prompts/new_chat')
+    );
+  } catch {
+    return false;
+  }
+}
+
 export class AiStudioNavigator {
   constructor(private readonly playgroundUrl: string = AI_STUDIO_PLAYGROUND_URL) {}
 
@@ -49,9 +64,14 @@ export class AiStudioNavigator {
     const onAiStudio = currentUrl.startsWith('https://aistudio.google.com');
 
     if (forceNewChat) {
-      logger.info({ url: this.playgroundUrl }, 'Navigating to new Google AI Studio chat');
-      await page.goto(this.playgroundUrl, { waitUntil: 'domcontentloaded' });
-      await page.waitForTimeout(1500);
+      const cleanNewChat = await this.isCleanNewChatPage(page);
+      if (cleanNewChat) {
+        logger.debug({ url: currentUrl }, 'Reusing clean pre-warmed AI Studio new_chat tab');
+      } else {
+        logger.info({ url: this.playgroundUrl }, 'Navigating to new Google AI Studio chat');
+        await page.goto(this.playgroundUrl, { waitUntil: 'domcontentloaded' });
+        await page.waitForTimeout(1500);
+      }
     } else if (isResumableAiStudioChatUrl(targetChatUrl)) {
       const targetPath = new URL(targetChatUrl).pathname;
       const alreadyOnTarget = onAiStudio && currentUrl.includes(targetPath);
@@ -101,22 +121,33 @@ export class AiStudioNavigator {
     return status;
   }
 
+  /**
+   * Returns true when the page is already on `/prompts/new_chat` with an interactive
+   * prompt editor and zero existing model turns, allowing `forceNewChat` to skip a cold reload.
+   */
+  public async isCleanNewChatPage(page: Page): Promise<boolean> {
+    if (!isNewChatAiStudioUrl(page.url())) {
+      return false;
+    }
+    const promptInput = await findFirstVisibleLocator(
+      page,
+      AI_STUDIO_SELECTORS.promptInputCandidates,
+      400,
+    );
+    if (!promptInput) {
+      return false;
+    }
+    for (const selector of AI_STUDIO_SELECTORS.modelTurnCandidates) {
+      const count = await page.locator(selector).count().catch(() => 0);
+      if (count > 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   public async inspectState(page: Page): Promise<NavigationStatus> {
     const url = page.url();
-
-    const challenge = await findFirstVisibleLocator(
-      page,
-      AI_STUDIO_SELECTORS.challengeIndicatorCandidates,
-      500,
-    );
-    if (challenge) {
-      return {
-        url,
-        authState: 'challenge_required',
-        pageState: 'challenge_required',
-        diagnosticMessage: 'CAPTCHA or security challenge detected on page',
-      };
-    }
 
     if (url.includes('accounts.google.com')) {
       return {
@@ -142,6 +173,20 @@ export class AiStudioNavigator {
         url,
         authState: 'authenticated',
         pageState: stopBtn ? 'generating' : 'playground_ready',
+      };
+    }
+
+    const challenge = await findFirstVisibleLocator(
+      page,
+      AI_STUDIO_SELECTORS.challengeIndicatorCandidates,
+      500,
+    );
+    if (challenge) {
+      return {
+        url,
+        authState: 'challenge_required',
+        pageState: 'challenge_required',
+        diagnosticMessage: 'CAPTCHA or security challenge detected on page',
       };
     }
 

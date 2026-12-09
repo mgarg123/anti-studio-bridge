@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import path from 'node:path';
 import {
   type ContextFileEntry,
   type ContextManifest,
@@ -20,7 +21,14 @@ import {
 } from './diff-delta.js';
 import { type RankedFile, extractKeywords, rankFiles } from '../discovery/ranker.js';
 import { PathFilter, loadExclusionsConfig, normalizeRelPath } from '../filtering/exclusions.js';
-import { RepositoryScanner } from '../scanner/repo-scanner.js';
+import {
+  type CachedFileMetadata,
+  FILE_METADATA_EXTRACTOR_VERSION,
+  type FileCacheStats,
+  type FileMetadataCache,
+  buildFileMetadataRecord,
+} from '../index/ast-cache.js';
+import { RepositoryScanner, type ScannedFile } from '../scanner/repo-scanner.js';
 
 export type DeliveredFidelity = 'index' | 'skeleton' | 'sliced' | 'full';
 
@@ -55,6 +63,9 @@ export interface BuildContextBundleInput {
   previousFileHashes?: Map<string, string>;
   previousLedger?: Map<string, PriorLedgerEntry>;
   fileFidelityOverrides?: Map<string, 'skeleton' | 'full'>;
+  contextMode?: 'auto' | 'tiered' | 'explore_first' | 'full' | 'delta' | 'none';
+  includeRepoMap?: boolean;
+  fileCache?: FileMetadataCache;
 }
 
 export interface ContextBundleResult {
@@ -63,6 +74,7 @@ export interface ContextBundleResult {
   summaryMarkdown: string;
   deliveredRecords: DeliveredContextRecord[];
   estimatedTokensSaved: number;
+  cacheStats?: FileCacheStats;
 }
 
 const DEFAULT_MAX_FILES_IN_BUNDLE = 35;
@@ -77,6 +89,7 @@ export function formatNumberedContent(content: string): string {
 
 export class ContextEngine {
   public buildBundle(input: BuildContextBundleInput): ContextBundleResult {
+    const resolvedRoot = path.resolve(input.repositoryRoot);
     const exclusions = loadExclusionsConfig(input.configDir);
     const filter = new PathFilter(
       input.repositoryRoot,
@@ -84,12 +97,71 @@ export class ContextEngine {
       input.excludedFiles ?? [],
     );
     const scanner = new RepositoryScanner(input.repositoryRoot, filter);
+
+    const cachedMetadataMap: Map<string, CachedFileMetadata> =
+      input.fileCache?.getCachedFileMetadataBatch?.({
+        repoRoot: resolvedRoot,
+        extractorVersion: FILE_METADATA_EXTRACTOR_VERSION,
+      }) ?? new Map<string, CachedFileMetadata>();
+
+    const cacheStats: FileCacheStats = { hits: 0, misses: 0 };
+    const cacheEntriesToPersist: CachedFileMetadata[] = [];
+
     const scanResult = scanner.scan({
       includedFiles: input.includedFiles,
+      ...(cachedMetadataMap.size > 0 ? { cachedSecretFilter: cachedMetadataMap } : {}),
+      ...(input.fileCache
+        ? {
+            onSecretFileDetected: (info) => {
+              cacheStats.misses += 1;
+              cacheEntriesToPersist.push({
+                repoRoot: resolvedRoot,
+                relativePath: info.relativePath,
+                mtimeMs: info.mtimeMs,
+                byteSize: info.byteSize,
+                sha256: info.sha256,
+                extractorVersion: FILE_METADATA_EXTRACTOR_VERSION,
+                lineCount: 0,
+                estimatedTokens: 0,
+                hasSecretContent: true,
+                hasInlineRedactions: false,
+                imports: [],
+                exportedSymbols: [],
+                symbolOutlineJson: '[]',
+                skeletonText: '',
+              });
+            },
+          }
+        : {}),
     });
 
     const warnings = [...scanResult.warnings];
-    const graph = buildDependencyGraph(scanResult.files);
+    const graph = buildDependencyGraph(scanResult.files, {
+      ...(input.fileCache ? { cachedMetadata: cachedMetadataMap } : {}),
+      ...(input.fileCache
+        ? {
+            onFileAnalyzed: ({ file, imports, exportedSymbols, symbolOutlineJson, fromCache }) => {
+              if (fromCache) {
+                cacheStats.hits += 1;
+              } else {
+                cacheStats.misses += 1;
+                const record = buildFileMetadataRecord({
+                  repoRoot: resolvedRoot,
+                  file,
+                  precomputedImports: imports,
+                  precomputedExports: exportedSymbols,
+                  precomputedOutlineJson: symbolOutlineJson,
+                });
+                cachedMetadataMap.set(file.relativePath, record);
+                cacheEntriesToPersist.push(record);
+              }
+            },
+          }
+        : {}),
+    });
+    if (input.fileCache && cacheEntriesToPersist.length > 0) {
+      input.fileCache.upsertCachedFileMetadata(cacheEntriesToPersist);
+    }
     const ranked = rankFiles({
       files: scanResult.files,
       graph,
@@ -105,7 +177,12 @@ export class ContextEngine {
     const maxFiles = input.maxFilesInBundle ?? DEFAULT_MAX_FILES_IN_BUNDLE;
     const basePromptHeader = buildPromptPreamble(input.taskType, input.taskDescription);
     const preambleTokens = estimateTokens(basePromptHeader);
-    const remainingBudget = Math.max(256, input.budgetTokens - preambleTokens - 120);
+    const repoMapSection =
+      input.contextMode === 'none' || input.includeRepoMap === false
+        ? ''
+        : buildLightweightRepoMap(scanResult.files, ranked, input.budgetTokens);
+    const repoMapTokens = repoMapSection ? estimateTokens(repoMapSection) : 0;
+    const remainingBudget = Math.max(256, input.budgetTokens - preambleTokens - repoMapTokens - 120);
 
     const hasPriorContext =
       (input.previousLedger && input.previousLedger.size > 0) ||
@@ -180,8 +257,14 @@ export class ContextEngine {
             estimatedTokensSaved += fullBlockTokens;
             continue;
           }
-          // Unchanged skeleton/index: skip in passive delta unless explicitly requested for upgrade
-          if ((priorLedger.fidelity === 'skeleton' || priorLedger.fidelity === 'index') && !isExplicit && fidelityOverride !== 'full') {
+          // Unchanged skeleton/index (and sliced in passive delta): skip unless explicitly requested for upgrade
+          if (
+            (priorLedger.fidelity === 'skeleton' ||
+              priorLedger.fidelity === 'index' ||
+              (priorLedger.fidelity === 'sliced' && input.deltaOnly)) &&
+            !isExplicit &&
+            fidelityOverride !== 'full'
+          ) {
             unchangedOmitted.push(candidate.file.relativePath);
             continue;
           }
@@ -249,11 +332,17 @@ export class ContextEngine {
 
       // 2. Explicit skeleton fidelity override
       if (fidelityOverride === 'skeleton') {
-        const skeletonContent = buildCompactFileSkeleton(
-          candidate.file.relativePath,
-          candidate.file.extension,
-          sanitizedContent,
-        );
+        const cachedEntry = cachedMetadataMap.get(candidate.file.relativePath);
+        const skeletonContent =
+          cachedEntry &&
+          cachedEntry.sha256 === sha256 &&
+          cachedEntry.skeletonText.length > 0
+            ? cachedEntry.skeletonText
+            : buildCompactFileSkeleton(
+                candidate.file.relativePath,
+                candidate.file.extension,
+                sanitizedContent,
+              );
         const skeletonLines = skeletonContent.split('\n').length;
         const block = formatFileBlock(
           candidate.file.relativePath,
@@ -484,6 +573,7 @@ export class ContextEngine {
       '## Selected Repository Context (with line numbers)',
       '',
       ...formattedFileBlocks,
+      ...(repoMapSection ? ['', repoMapSection] : []),
     ].join('\n');
 
     const totalEstimatedTokens = estimateTokens(promptText);
@@ -507,6 +597,7 @@ export class ContextEngine {
       summaryMarkdown,
       deliveredRecords,
       estimatedTokensSaved,
+      ...(input.fileCache ? { cacheStats } : {}),
     };
   }
 }
@@ -674,6 +765,84 @@ function formatSelectedIntervals(
   }
 
   return out.join('\n');
+}
+
+const MAX_REPO_MAP_TOKENS = 2_500;
+const MIN_REPO_MAP_TOKENS = 300;
+const REPO_MAP_BUDGET_RATIO = 0.15;
+
+function buildLightweightRepoMap(
+  scannedFiles: ScannedFile[],
+  rankedFiles: RankedFile[],
+  budgetTokens: number,
+): string {
+  if (scannedFiles.length === 0) {
+    return '';
+  }
+
+  const tokenCap = Math.max(
+    MIN_REPO_MAP_TOKENS,
+    Math.min(MAX_REPO_MAP_TOKENS, Math.floor(budgetTokens * REPO_MAP_BUDGET_RATIO)),
+  );
+  const sortedAll = [...scannedFiles].sort((a, b) => a.relativePath.localeCompare(b.relativePath));
+
+  // 1. Prefer flat copy-paste-exact `relativePath (NL)` lines when within cap
+  const flatBody = sortedAll.map((f) => `${f.relativePath} (${f.lineCount}L)`).join('\n');
+  const flatSection = formatRepoMapSection(scannedFiles.length, flatBody);
+  if (estimateTokens(flatSection) <= tokenCap) {
+    return flatSection;
+  }
+
+  // 2. Fall back to compact directory-grouped format for larger repositories
+  const groupedBody = renderDirectoryGroupedRepoMap(sortedAll);
+  const groupedSection = formatRepoMapSection(scannedFiles.length, groupedBody);
+  if (estimateTokens(groupedSection) <= tokenCap) {
+    return groupedSection;
+  }
+
+  // 3. Budget-bounded subset prioritized by ranking score, rendered alphabetically
+  const prioritized = rankedFiles.length > 0 ? rankedFiles.map((r) => r.file) : sortedAll;
+  const kept: ScannedFile[] = [];
+  let accTokens = 40;
+  for (const file of prioritized) {
+    const entryTokens = estimateTokens(`${file.relativePath} (${file.lineCount}L)\n`);
+    if (kept.length > 0 && accTokens + entryTokens > tokenCap) {
+      break;
+    }
+    kept.push(file);
+    accTokens += entryTokens;
+  }
+  kept.sort((a, b) => a.relativePath.localeCompare(b.relativePath));
+  const omittedCount = Math.max(0, scannedFiles.length - kept.length);
+  const subsetBody = [
+    renderDirectoryGroupedRepoMap(kept),
+    ...(omittedCount > 0
+      ? [`... (+${omittedCount} more eligible file(s) omitted to fit Repo Map budget; use search to discover additional paths)`]
+      : []),
+  ].join('\n');
+  return formatRepoMapSection(scannedFiles.length, subsetBody, kept.length);
+}
+
+function formatRepoMapSection(totalFiles: number, body: string, shownFiles?: number): string {
+  const header =
+    shownFiles !== undefined && shownFiles < totalFiles
+      ? `## Repository Map (showing ${shownFiles} of ${totalFiles} files — path + line count)`
+      : `## Repository Map (${totalFiles} file${totalFiles === 1 ? '' : 's'} — path + line count)`;
+  return [header, '```text', body, '```'].join('\n');
+}
+
+function renderDirectoryGroupedRepoMap(files: ScannedFile[]): string {
+  const byDir = new Map<string, string[]>();
+  for (const file of files) {
+    const lastSlash = file.relativePath.lastIndexOf('/');
+    const dir = lastSlash === -1 ? '.' : `${file.relativePath.slice(0, lastSlash)}/`;
+    const base = lastSlash === -1 ? file.relativePath : file.relativePath.slice(lastSlash + 1);
+    const list = byDir.get(dir) ?? [];
+    list.push(`${base} (${file.lineCount}L)`);
+    byDir.set(dir, list);
+  }
+  const dirs = [...byDir.keys()].sort((a, b) => a.localeCompare(b));
+  return dirs.map((dir) => `${dir}: ${byDir.get(dir)!.join(', ')}`).join('\n');
 }
 
 function buildCompactRepoMap(

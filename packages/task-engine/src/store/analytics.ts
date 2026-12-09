@@ -10,6 +10,14 @@ export interface ModelUsageStat {
   avgDurationMs: number;
 }
 
+export interface TokenCalibrationSummary {
+  turnSamples: number;
+  liveScrapedSamples: number;
+  totalEstimatedTokens: number;
+  totalActualTokens: number;
+  avgActualToEstimatedRatio: number | null;
+}
+
 export interface AnalyticsReport {
   windowDays: number | null;
   totalTasks: number;
@@ -18,6 +26,7 @@ export interface AnalyticsReport {
   byModel: ModelUsageStat[];
   errorsByCode: Record<string, number>;
   contextEfficiency: ContextEfficiencyMetrics;
+  tokenCalibration: TokenCalibrationSummary;
   quotaOptimization: {
     tokenCountNote: 'estimated';
     totalEstimatedPromptTokensOffloaded: number;
@@ -100,6 +109,57 @@ export function buildAnalyticsReport(
   const totalFullResponseTokensEstimated = Math.ceil(totalFullChars / 4);
   const totalCompactReturnedTokensEstimated = Math.ceil(totalCompactChars / 4);
 
+  const turnRows =
+    typeof taskStore.listTurnTokenTelemetry === 'function'
+      ? taskStore.listTurnTokenTelemetry(sinceIso)
+      : [];
+
+  let calTurnSamples = 0;
+  let calLiveScrapedSamples = 0;
+  let calTotalEstimatedTokens = 0;
+  let calTotalActualTokens = 0;
+  let pairedEstimated = 0;
+  let pairedActual = 0;
+
+  if (turnRows.length > 0) {
+    calTurnSamples = turnRows.length;
+    for (const sample of turnRows) {
+      calTotalEstimatedTokens += sample.estimatedTokens;
+      if (sample.actualTokens !== null && sample.actualTokens > 0) {
+        calLiveScrapedSamples += 1;
+        calTotalActualTokens += sample.actualTokens;
+        if (sample.estimatedTokens > 0) {
+          pairedEstimated += sample.estimatedTokens;
+          pairedActual += sample.actualTokens;
+        }
+      }
+    }
+  } else {
+    for (const row of rows) {
+      if (row.status !== 'COMPLETED') continue;
+      if (row.estimatedPromptTokens <= 0 && row.actualTokens <= 0) continue;
+      calTurnSamples += 1;
+      calTotalEstimatedTokens += row.estimatedPromptTokens;
+      if (row.actualTokens > 0) {
+        calLiveScrapedSamples += 1;
+        calTotalActualTokens += row.actualTokens;
+        if (row.estimatedPromptTokens > 0) {
+          pairedEstimated += row.estimatedPromptTokens;
+          pairedActual += row.actualTokens;
+        }
+      }
+    }
+  }
+
+  const tokenCalibration: TokenCalibrationSummary = {
+    turnSamples: calTurnSamples,
+    liveScrapedSamples: calLiveScrapedSamples,
+    totalEstimatedTokens: calTotalEstimatedTokens,
+    totalActualTokens: calTotalActualTokens,
+    avgActualToEstimatedRatio:
+      pairedEstimated > 0 ? Math.round((pairedActual / pairedEstimated) * 1000) / 1000 : null,
+  };
+
   return {
     windowDays: windowDays ?? null,
     totalTasks: rows.length,
@@ -107,6 +167,7 @@ export function buildAnalyticsReport(
     byTaskType,
     byModel,
     errorsByCode,
+    tokenCalibration,
     quotaOptimization: {
       tokenCountNote: 'estimated',
       totalEstimatedPromptTokensOffloaded,

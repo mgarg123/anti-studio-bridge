@@ -124,7 +124,7 @@ describe('task-engine', () => {
     });
 
     const initial = settingsStore.getSettings();
-    expect(initial.selectedModel).toBe('Gemini 4 Neon');
+    expect(initial.selectedModel).toBe('auto:best-pro');
     expect(initial.systemProfileId).toBe('senior-software-engineer');
 
     const updated = settingsStore.updateSettings({

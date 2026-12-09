@@ -1,11 +1,13 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
 import {
   ContextEngine,
   type DeliveredContextRecord,
   type PriorLedgerEntry,
 } from '@anti-studio-bridge/context-engine';
 import {
+  type AttachmentInputItem,
   type ContextManifest,
   type GenerationResult,
   AntiStudioBridgeError,
@@ -13,11 +15,78 @@ import {
   type TaskRecord,
   type TaskType,
 } from '@anti-studio-bridge/shared';
-import type { TaskArtifactStore } from '../store/artifacts.js';
+import {
+  DEFAULT_CONTEXT_UPLOAD_THRESHOLD_TOKENS,
+  type TaskArtifactStore,
+} from '../store/artifacts.js';
 import type { SettingsStore } from '../store/settings-store.js';
 import type { TaskStore } from '../store/sqlite.js';
 
 const MAX_LEDGER_SNAPSHOT_BYTES = 128 * 1024;
+
+const MEDIA_RESOLUTION_RANK: Record<string, number> = {
+  low: 1,
+  medium: 2,
+  high: 3,
+};
+
+export function resolveAttachmentsMediaResolution(
+  attachments: AttachmentInputItem[],
+): { mediaResolution: string | null; conflictWarning: string | null } {
+  const resolutions: string[] = [];
+  for (const item of attachments) {
+    if (typeof item === 'object' && item.media_resolution) {
+      const trimmed = item.media_resolution.trim();
+      if (trimmed.length > 0) {
+        resolutions.push(trimmed);
+      }
+    }
+  }
+  if (resolutions.length === 0) {
+    return { mediaResolution: null, conflictWarning: null };
+  }
+  const unique = Array.from(new Set(resolutions.map((r) => r.toLowerCase())));
+  let selected = resolutions[0]!;
+  let bestRank = MEDIA_RESOLUTION_RANK[selected.toLowerCase()] ?? 0;
+  for (const res of resolutions.slice(1)) {
+    const rank = MEDIA_RESOLUTION_RANK[res.toLowerCase()] ?? 0;
+    if (rank >= bestRank) {
+      bestRank = rank;
+      selected = res;
+    }
+  }
+  const conflictWarning =
+    unique.length > 1
+      ? `Multiple attachment media_resolution values requested (${resolutions.join(', ')}); using "${selected}" for the turn.`
+      : null;
+  return { mediaResolution: selected, conflictWarning };
+}
+
+export function formatReferenceUrlsSection(referenceUrls: string[]): string {
+  return ['## Reference URLs', ...referenceUrls.map((url) => `- ${url}`)].join('\n');
+}
+
+export function buildFileUploadCoverPrompt(params: {
+  taskType: TaskType;
+  taskDescription: string;
+  bundleFileName: string;
+  estimatedTokens: number;
+  fileCount: number;
+  referenceUrls?: string[];
+}): string {
+  const lines: string[] = [
+    `# Delegation Task (${params.taskType})`,
+    '',
+    params.taskDescription.trim() || 'Analyze the attached context bundle and complete the task.',
+    '',
+    '## Attached Context Bundle',
+    `The full repository context bundle (~${params.estimatedTokens} est. tokens${params.fileCount > 0 ? `, ${params.fileCount} file(s)` : ''}) is attached as \`${params.bundleFileName}\` to avoid textarea paste truncation. Read \`${params.bundleFileName}\` in full before responding.`,
+  ];
+  if (params.referenceUrls && params.referenceUrls.length > 0) {
+    lines.push('', formatReferenceUrlsSection(params.referenceUrls));
+  }
+  return lines.join('\n');
+}
 
 export interface PrepareTaskParams {
   taskDescription: string;
@@ -25,9 +94,12 @@ export interface PrepareTaskParams {
   repositoryRoot?: string;
   includedFiles?: string[];
   excludedFiles?: string[];
-  attachments?: string[];
+  attachments?: AttachmentInputItem[];
+  referenceUrls?: string[];
   contextBudget?: number;
+  contextUploadThresholdTokens?: number;
   previousTaskId?: string;
+  chatUrl?: string;
   contextMode?: 'auto' | 'tiered' | 'explore_first' | 'full' | 'delta' | 'none';
   sliceLargeFiles?: boolean;
   strictIncludedOnly?: boolean;
@@ -56,28 +128,49 @@ export class TaskManager {
   public prepareTask(params: PrepareTaskParams): PreparedTaskOutput {
     const hasText = params.taskDescription.trim().length > 0;
     const attachmentsInput = params.attachments ?? [];
-    if (!hasText && attachmentsInput.length === 0) {
+    const referenceUrls = Array.from(
+      new Set((params.referenceUrls ?? []).map((u) => u.trim()).filter((u) => u.length > 0)),
+    );
+    for (const url of referenceUrls) {
+      if (!/^https?:\/\/\S+$/i.test(url)) {
+        throw new AntiStudioBridgeError(
+          'INVALID_INPUT',
+          `Invalid reference URL "${url}". Only http:// and https:// URLs are supported.`,
+        );
+      }
+    }
+    if (!hasText && attachmentsInput.length === 0 && referenceUrls.length === 0) {
       throw new AntiStudioBridgeError(
         'INVALID_INPUT',
-        'Either task_description or at least one image attachment must be provided.',
+        'Either task_description, attachments, or reference_urls must be provided.',
       );
     }
 
     const settings = this.settingsStore.getSettings();
     const defaults = this.settingsStore.getDefaults();
     const taskId = generateTaskId();
-    const stagedAttachments = this.artifactStore.stageAttachments(taskId, attachmentsInput);
+    const repositoryRoot = params.repositoryRoot ?? null;
+    const stagedAttachments = this.artifactStore.stageAttachments(taskId, attachmentsInput, {
+      repositoryRoot,
+    });
+    const { mediaResolution, conflictWarning } = resolveAttachmentsMediaResolution(attachmentsInput);
     const title =
       params.title ??
       (hasText
         ? deriveTitle(params.taskDescription)
-        : `Image task (${stagedAttachments.length} attachment${stagedAttachments.length === 1 ? '' : 's'})`);
+        : stagedAttachments.length > 0
+          ? `Multimodal task (${stagedAttachments.length} attachment${stagedAttachments.length === 1 ? '' : 's'})`
+          : `URL reference task (${referenceUrls.length} URL${referenceUrls.length === 1 ? '' : 's'})`);
     const previousTask = params.previousTaskId
       ? this.taskStore.getTask(params.previousTaskId)
       : null;
+    const chatUrlLinkedTask =
+      !previousTask && params.chatUrl
+        ? this.taskStore.findLatestTaskByChatUrl(params.chatUrl)
+        : null;
+    const effectiveChatUrl = params.chatUrl ?? previousTask?.chatUrl ?? null;
 
     const budgetTokens = params.contextBudget ?? defaults.defaultContextBudgetTokens;
-    const repositoryRoot = params.repositoryRoot ?? null;
 
     let promptText: string;
     let manifest: ContextManifest;
@@ -85,12 +178,15 @@ export class TaskManager {
     let deliveredRecords: DeliveredContextRecord[] = [];
     let estimatedTokensSaved = 0;
 
-    const threadKey = this.resolveRootThreadKey(taskId, params.previousTaskId ?? null);
+    const threadKey = this.resolveRootThreadKey(
+      taskId,
+      params.previousTaskId ?? chatUrlLinkedTask?.id ?? null,
+    );
     const requestedMode = params.contextMode ?? 'auto';
     const effectiveMode =
       requestedMode === 'none'
         ? 'none'
-        : requestedMode === 'auto' && params.previousTaskId
+        : requestedMode === 'auto' && (params.previousTaskId || effectiveChatUrl)
           ? 'delta'
           : requestedMode === 'delta'
             ? 'delta'
@@ -101,7 +197,11 @@ export class TaskManager {
                 : 'full';
 
     if (effectiveMode !== 'none' && repositoryRoot && fs.existsSync(repositoryRoot)) {
-      const previousLedger = this.loadThreadContextLedger(threadKey, params.previousTaskId);
+      const previousLedger = this.loadThreadContextLedger(
+        threadKey,
+        params.previousTaskId ?? chatUrlLinkedTask?.id,
+        effectiveChatUrl,
+      );
       const bundle = this.contextEngine.buildBundle({
         repositoryRoot,
         taskDescription: params.taskDescription,
@@ -113,6 +213,8 @@ export class TaskManager {
         sliceLargeFiles: params.sliceLargeFiles,
         strictIncludedOnly: params.strictIncludedOnly,
         deltaOnly: effectiveMode === 'delta',
+        contextMode: effectiveMode,
+        fileCache: this.taskStore,
         ...(previousLedger ? { previousLedger } : {}),
         ...(params.fileFidelityOverrides ? { fileFidelityOverrides: params.fileFidelityOverrides } : {}),
       });
@@ -161,6 +263,47 @@ export class TaskManager {
       }
     }
 
+    if (referenceUrls.length > 0) {
+      const urlSection = formatReferenceUrlsSection(referenceUrls);
+      promptText = promptText.length > 0 ? `${promptText}\n\n${urlSection}` : urlSection;
+      manifest.estimatedTokens = Math.max(
+        manifest.estimatedTokens,
+        Math.max(1, Math.ceil(promptText.length / 4)),
+      );
+    }
+
+    if (conflictWarning) {
+      manifest.warnings.push(conflictWarning);
+    }
+
+    const uploadThreshold =
+      params.contextUploadThresholdTokens ??
+      defaults.contextUploadThresholdTokens ??
+      DEFAULT_CONTEXT_UPLOAD_THRESHOLD_TOKENS;
+    const fullEstimatedTokens = Math.max(
+      manifest.estimatedTokens,
+      promptText.length > 0 ? Math.max(1, Math.ceil(promptText.length / 4)) : 0,
+    );
+
+    let contextBundlePath: string | null = null;
+    const finalAttachments = [...stagedAttachments];
+    if (uploadThreshold > 0 && fullEstimatedTokens > uploadThreshold && promptText.length > 0) {
+      contextBundlePath = this.artifactStore.writeContextBundle(taskId, promptText);
+      finalAttachments.push(contextBundlePath);
+      manifest.estimatedTokens = fullEstimatedTokens;
+      manifest.warnings.push(
+        `Bundled context (~${fullEstimatedTokens} est. tokens) exceeded upload threshold (${uploadThreshold}); attached as ${path.basename(contextBundlePath)}.`,
+      );
+      promptText = buildFileUploadCoverPrompt({
+        taskType: params.taskType,
+        taskDescription: params.taskDescription,
+        bundleFileName: path.basename(contextBundlePath),
+        estimatedTokens: fullEstimatedTokens,
+        fileCount: manifest.files.length,
+        ...(referenceUrls.length > 0 ? { referenceUrls } : {}),
+      });
+    }
+
     const artifactPaths = this.artifactStore.writePreparedArtifacts(
       taskId,
       promptText,
@@ -168,10 +311,16 @@ export class TaskManager {
       summaryMarkdown,
     );
 
-    const attachmentFingerprints = stagedAttachments.map((filePath) => {
+    const attachmentFingerprints = finalAttachments.map((filePath) => {
       const stat = fs.statSync(filePath);
       return `${filePath}:${stat.size}`;
     });
+    if (mediaResolution) {
+      attachmentFingerprints.push(`media_resolution:${mediaResolution}`);
+    }
+    for (const url of referenceUrls) {
+      attachmentFingerprints.push(`url:${url}`);
+    }
 
     const submissionHash = computeSubmissionHash({
       taskType: params.taskType,
@@ -196,9 +345,12 @@ export class TaskManager {
         promptPath: artifactPaths.promptPath,
         contextManifestPath: artifactPaths.contextManifestPath,
         contextSummaryPath: artifactPaths.contextSummaryPath,
-        attachments: stagedAttachments,
+        attachments: finalAttachments,
+        referenceUrls,
+        mediaResolution,
+        contextBundlePath,
         previousTaskId: params.previousTaskId ?? null,
-        chatUrl: previousTask?.chatUrl ?? null,
+        chatUrl: effectiveChatUrl,
         submissionHash,
       },
       'CREATED',
@@ -220,6 +372,7 @@ export class TaskManager {
           lastTaskId: ready.id,
           snapshotText: capLedgerSnapshot(rec.snapshotText),
         })),
+        effectiveChatUrl,
       );
     }
 
@@ -354,6 +507,10 @@ export class TaskManager {
       chatUrl: result.chatUrl ?? current.chatUrl ?? null,
     });
     this.artifactStore.syncTaskSnapshot(completed);
+    if (completed.chatUrl) {
+      const threadKey = this.resolveRootThreadKey(completed.id, completed.previousTaskId);
+      this.taskStore.bindThreadLedgerChatUrl(threadKey, completed.chatUrl);
+    }
 
     const compactSummary = this.artifactStore.readResult(completed, 'compact');
     this.taskStore.upsertTelemetry({
@@ -441,12 +598,13 @@ export class TaskManager {
   private loadThreadContextLedger(
     threadKey: string,
     previousTaskId?: string,
+    chatUrl?: string | null,
   ): Map<string, PriorLedgerEntry> | undefined {
-    if (!previousTaskId) {
+    if (!previousTaskId && !chatUrl) {
       return undefined;
     }
 
-    const persisted = this.taskStore.getThreadLedger(threadKey);
+    const persisted = this.taskStore.getThreadLedger(threadKey, chatUrl);
     if (persisted.size > 0) {
       const result = new Map<string, PriorLedgerEntry>();
       for (const [relPath, entry] of persisted) {
@@ -459,6 +617,10 @@ export class TaskManager {
         });
       }
       return result;
+    }
+
+    if (!previousTaskId) {
+      return undefined;
     }
 
     // Backward-compatible fallback for legacy pre-Phase-2 tasks without SQLite ledger rows

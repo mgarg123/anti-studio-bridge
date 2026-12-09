@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import type { Page } from 'playwright';
 import { AntiStudioBridgeError, createLogger } from '@anti-studio-bridge/shared';
 import {
@@ -45,7 +46,7 @@ export class PromptSubmitter {
     if (promptText.trim().length === 0 && attachments.length === 0) {
       throw new AntiStudioBridgeError(
         'INVALID_INPUT',
-        'Cannot submit an empty prompt without image attachments.',
+        'Cannot submit an empty prompt without attachments.',
       );
     }
 
@@ -180,6 +181,15 @@ export class PromptSubmitter {
   ): Promise<void> {
     if (signal?.aborted) {
       throw new AntiStudioBridgeError('TASK_CANCELLED', 'Task was cancelled before attaching files.');
+    }
+
+    for (const filePath of attachments) {
+      if (!fs.existsSync(filePath)) {
+        throw new AntiStudioBridgeError(
+          'INVALID_INPUT',
+          `Attachment file does not exist on disk: ${filePath}`,
+        );
+      }
     }
 
     // Prefer a mounted <input type="file"> when available (avoids opening menus or stealing focus)

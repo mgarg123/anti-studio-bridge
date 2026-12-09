@@ -1,5 +1,6 @@
 import path from 'node:path';
 import type { FileOutline } from '../ast/types.js';
+import type { CachedFileMetadata } from '../index/ast-cache.js';
 import type { ScannedFile } from '../scanner/repo-scanner.js';
 import { analyzeTypeScriptAst, isTsJsExtension } from './ts-ast.js';
 
@@ -12,6 +13,17 @@ export interface DependencyGraph {
   centrality?: Map<string, number>;
 }
 
+export interface BuildDependencyGraphOptions {
+  cachedMetadata?: Map<string, CachedFileMetadata>;
+  onFileAnalyzed?: (info: {
+    file: ScannedFile;
+    imports: string[];
+    exportedSymbols: string[];
+    symbolOutlineJson: string;
+    fromCache: boolean;
+  }) => void;
+}
+
 const JS_IMPORT_RE =
   /(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]|(?:require|import)\(\s*['"]([^'"]+)['"]\s*\)/g;
 const PY_IMPORT_RE = /^(?:from\s+([a-zA-Z0-9_.]+)\s+import|import\s+([a-zA-Z0-9_.]+))/gm;
@@ -20,7 +32,10 @@ const EXPORT_SYMBOL_RE =
 
 const TS_JS_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'];
 
-export function buildDependencyGraph(files: ScannedFile[]): DependencyGraph {
+export function buildDependencyGraph(
+  files: ScannedFile[],
+  options?: BuildDependencyGraphOptions,
+): DependencyGraph {
   const byPath = new Map<string, ScannedFile>();
   for (const file of files) {
     byPath.set(file.relativePath, file);
@@ -32,22 +47,63 @@ export function buildDependencyGraph(files: ScannedFile[]): DependencyGraph {
   const exportedSymbols = new Map<string, string[]>();
   const pairedTests = new Map<string, string[]>();
 
-  const astCache = new Map<string, ReturnType<typeof analyzeTypeScriptAst>>();
+  const rawImportsByPath = new Map<string, string[]>();
   for (const file of files) {
     importsOf.set(file.relativePath, []);
     importedBySet.set(file.relativePath, new Set());
+
+    const cached = options?.cachedMetadata?.get(file.relativePath);
+    if (
+      cached &&
+      !cached.hasSecretContent &&
+      file.mtimeMs !== undefined &&
+      cached.mtimeMs === file.mtimeMs &&
+      cached.byteSize === file.byteSize
+    ) {
+      exportedSymbols.set(file.relativePath, cached.exportedSymbols);
+      rawImportsByPath.set(file.relativePath, cached.imports);
+      options?.onFileAnalyzed?.({
+        file,
+        imports: cached.imports,
+        exportedSymbols: cached.exportedSymbols,
+        symbolOutlineJson: cached.symbolOutlineJson,
+        fromCache: true,
+      });
+      continue;
+    }
+
     if (isTsJsExtension(file.extension)) {
       const ast = analyzeTypeScriptAst(file.relativePath, file.content);
-      astCache.set(file.relativePath, ast);
+      rawImportsByPath.set(file.relativePath, ast.imports);
       exportedSymbols.set(file.relativePath, ast.exportedSymbols);
+      const outlineItems = ast.ranges
+        .filter((r) => r.kind !== 'import')
+        .map((r) => ({ name: r.name, kind: r.kind, startLine: r.startLine, endLine: r.endLine }));
+      options?.onFileAnalyzed?.({
+        file,
+        imports: ast.imports,
+        exportedSymbols: ast.exportedSymbols,
+        symbolOutlineJson: JSON.stringify(outlineItems),
+        fromCache: false,
+      });
     } else {
-      exportedSymbols.set(file.relativePath, extractExportedSymbols(file.content));
+      const syms = extractExportedSymbols(file.content);
+      const specs = extractImportSpecifiers(file);
+      rawImportsByPath.set(file.relativePath, specs);
+      exportedSymbols.set(file.relativePath, syms);
+      options?.onFileAnalyzed?.({
+        file,
+        imports: specs,
+        exportedSymbols: syms,
+        symbolOutlineJson: '[]',
+        fromCache: false,
+      });
     }
   }
 
   for (const file of files) {
     const resolvedDeps = new Set<string>();
-    const rawSpecs = astCache.get(file.relativePath)?.imports ?? extractImportSpecifiers(file);
+    const rawSpecs = rawImportsByPath.get(file.relativePath) ?? extractImportSpecifiers(file);
 
     for (const spec of rawSpecs) {
       if (spec.startsWith('.')) {

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -37,6 +38,9 @@ export interface ResolvedPullItem {
   note?: string;
   estimatedTokens: number;
   deliveredRecord?: DeliveredContextRecord;
+  totalMatches?: number;
+  shownMatches?: number;
+  truncated?: boolean;
 }
 
 export interface ResolveContextBatchInput {
@@ -61,6 +65,194 @@ export interface ResolveContextBatchResult {
 const DEFAULT_MAX_ROUND_TOKENS = 8_000;
 const MAX_FILE_BYTES = 512 * 1024;
 const MAX_LINES_PER_RANGE = 250;
+const DEFAULT_TREE_MAX_ENTRIES = 120;
+const MAX_TREE_ENTRIES = 500;
+const DEFAULT_GIT_LOG_LIMIT = 15;
+const MAX_GIT_LOG_LIMIT = 50;
+const GIT_TIMEOUT_MS = 10_000;
+const GIT_MAX_BUFFER_BYTES = 1024 * 1024;
+
+const GIT_PRIVATE_KEY_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
+const GIT_DIFF_HEADER_PREFIX = 'diff ' + '--git ';
+const GIT_DIFF_SECTION_SPLIT_RE = new RegExp('(?=^' + GIT_DIFF_HEADER_PREFIX + ')', 'm');
+const GIT_DIFF_HEADER_RE = new RegExp(
+  '^' + GIT_DIFF_HEADER_PREFIX + '(?:"a/([^"\\n]+)"|a/(\\S+)) (?:"b/([^"\\n]+)"|b/(\\S+))$',
+);
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
+const SENSITIVE_DIR_SEGMENTS = new Set([
+  '.git',
+  'node_modules',
+  'dist',
+  'build',
+  'out',
+  'coverage',
+  '.next',
+  '.nuxt',
+  '.turbo',
+  '.cache',
+]);
+const SENSITIVE_BASENAME_RES: RegExp[] = [
+  /^\.env(?:\..+)?$/i,
+  /\.(?:pem|key|p12|pfx|crt|cer|jks|keystore)$/i,
+  /^(?:id_rsa|id_ed25519|id_dsa|id_ecdsa)(?:\.pub)?$/i,
+  /credentials.*\.json$/i,
+  /secrets?.*\.json$/i,
+  /^\.(?:npmrc|netrc|pypirc|dockercfg)$/i,
+];
+
+function isSensitiveGitPath(relPath: string): boolean {
+  const normalized = normalizeRelPath(relPath).replace(/^\/+|\/+$/g, '');
+  if (!normalized || normalized === '.') {
+    return false;
+  }
+  const segments = normalized.split('/');
+  for (const segment of segments) {
+    if (SENSITIVE_DIR_SEGMENTS.has(segment)) {
+      return true;
+    }
+  }
+  const baseName = segments[segments.length - 1] ?? '';
+  return SENSITIVE_BASENAME_RES.some((re) => re.test(baseName));
+}
+
+function unquoteGitPath(rawPath: string): string {
+  const trimmed = rawPath.trim();
+  if (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) {
+    return trimmed.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+  }
+  return trimmed;
+}
+
+function isGitPathPermitted(
+  relPath: string,
+  resolvedRoot: string,
+  allowedFiles: Set<string>,
+): boolean {
+  const normalized = normalizeRelPath(unquoteGitPath(relPath)).replace(/^\/+|\/+$/g, '');
+  if (!normalized || normalized.startsWith('..') || normalized.startsWith('-')) {
+    return false;
+  }
+  if (isSensitiveGitPath(normalized)) {
+    return false;
+  }
+  try {
+    const absPath = resolveSafeSubpath(resolvedRoot, normalized);
+    if (fs.existsSync(absPath)) {
+      const stat = fs.lstatSync(absPath);
+      if (stat.isFile()) {
+        return allowedFiles.has(normalized);
+      }
+      if (stat.isSymbolicLink()) {
+        const realRoot = fs.realpathSync(resolvedRoot);
+        const realTarget = fs.realpathSync(absPath);
+        const relReal = path.relative(realRoot, realTarget);
+        if (relReal.startsWith('..') || path.isAbsolute(relReal)) {
+          return false;
+        }
+      }
+    }
+  } catch {
+    return false;
+  }
+  return true;
+}
+
+function filterGitStatusOutput(
+  rawOutput: string,
+  resolvedRoot: string,
+  allowedFiles: Set<string>,
+): { text: string; omittedCount: number } {
+  const rawLines = rawOutput.split(/\r?\n/).filter((line) => line.length > 0);
+  const kept: string[] = [];
+  let omittedCount = 0;
+
+  for (const line of rawLines) {
+    const pathPortion = line.length >= 3 ? line.slice(3) : line.trim();
+    const paths = pathPortion.includes(' -> ') ? pathPortion.split(' -> ') : [pathPortion];
+    const allAllowed = paths.every((p) => isGitPathPermitted(p, resolvedRoot, allowedFiles));
+    if (!allAllowed) {
+      omittedCount += 1;
+      continue;
+    }
+    kept.push(redactSensitiveText(line));
+  }
+
+  if (omittedCount > 0) {
+    kept.push(`[${omittedCount} excluded/sensitive path(s) omitted]`);
+  }
+  return { text: kept.join('\n'), omittedCount };
+}
+
+function filterGitDiffOutput(
+  rawOutput: string,
+  resolvedRoot: string,
+  allowedFiles: Set<string>,
+): { text: string; omittedCount: number } {
+  const sections = rawOutput.split(GIT_DIFF_SECTION_SPLIT_RE).filter((s) => s.length > 0);
+  const kept: string[] = [];
+  let omittedCount = 0;
+
+  for (const section of sections) {
+    const firstLine = section.split(/\r?\n/, 1)[0] ?? '';
+    const headerMatch = firstLine.match(GIT_DIFF_HEADER_RE);
+    const aPath = headerMatch?.[1] ?? headerMatch?.[2] ?? null;
+    const bPath = headerMatch?.[3] ?? headerMatch?.[4] ?? null;
+
+    const pathsBlocked =
+      (aPath !== null && !isGitPathPermitted(aPath, resolvedRoot, allowedFiles)) ||
+      (bPath !== null && !isGitPathPermitted(bPath, resolvedRoot, allowedFiles));
+
+    if (pathsBlocked || GIT_PRIVATE_KEY_RE.test(section)) {
+      omittedCount += 1;
+      kept.push('[diff omitted for excluded/sensitive file]');
+      continue;
+    }
+    kept.push(redactSensitiveText(section.trimEnd()));
+  }
+
+  return { text: kept.join('\n'), omittedCount };
+}
+
+function truncateTextToTokenBudget(
+  text: string,
+  remainingTokens: number,
+): { content: string; estimatedTokens: number; truncated: boolean } | null {
+  const fullTokens = estimateTokens(text);
+  if (fullTokens <= remainingTokens) {
+    return { content: text, estimatedTokens: fullTokens, truncated: false };
+  }
+
+  const suffix = '\n... [truncated to fit round token budget]';
+  const suffixTokens = estimateTokens(suffix);
+  if (remainingTokens <= suffixTokens + 16) {
+    return null;
+  }
+
+  const lines = text.split(/\r?\n/);
+  const kept: string[] = [];
+  let runningChars = 0;
+  const charBudget = Math.max(64, (remainingTokens - suffixTokens) * 4);
+
+  for (const line of lines) {
+    const nextChars = runningChars + line.length + (kept.length > 0 ? 1 : 0);
+    if (nextChars > charBudget && kept.length > 0) {
+      break;
+    }
+    if (nextChars > charBudget) {
+      kept.push(line.slice(0, charBudget));
+      break;
+    }
+    kept.push(line);
+    runningChars = nextChars;
+  }
+
+  const content = `${kept.join('\n')}${suffix}`;
+  const estimatedTokens = estimateTokens(content);
+  if (estimatedTokens > remainingTokens) {
+    return null;
+  }
+  return { content, estimatedTokens, truncated: true };
+}
 
 type SafeReadResult =
   | { ok: true; relativePath: string; content: string; lines: string[]; sha256: string; extension: string }
@@ -150,6 +342,12 @@ export class ContextResolver {
         case 'references':
           resolved = this.resolveReferences(req, getScannedFiles(), remainingTokens);
           break;
+        case 'tree':
+          resolved = this.resolveTree(req, getScannedFiles(), remainingTokens);
+          break;
+        case 'git':
+          resolved = this.resolveGit(req, resolvedRoot, getScannedFiles(), remainingTokens);
+          break;
       }
 
       items.push(resolved);
@@ -176,6 +374,257 @@ export class ContextResolver {
       deliveredRecords,
       warnings,
     };
+  }
+
+  private resolveTree(
+    req: Extract<ContextPullItem, { kind: 'tree' }>,
+    scannedFiles: ScannedFile[],
+    remainingTokens: number,
+  ): ResolvedPullItem {
+    let globRe: RegExp | null = null;
+    if (req.glob) {
+      try {
+        globRe = globToRegExp(req.glob);
+      } catch {
+        return {
+          request: req,
+          status: 'invalid',
+          note: `Invalid glob pattern: ${req.glob}`,
+          estimatedTokens: 0,
+        };
+      }
+    }
+
+    const matching = scannedFiles
+      .filter((file) => !globRe || globRe.test(file.relativePath))
+      .sort((a, b) => a.relativePath.localeCompare(b.relativePath));
+
+    const totalMatches = matching.length;
+    if (totalMatches === 0) {
+      return {
+        request: req,
+        status: 'not_found',
+        note: req.glob ? `No eligible files matched glob "${req.glob}".` : 'No eligible repository files found.',
+        estimatedTokens: 0,
+        totalMatches: 0,
+        shownMatches: 0,
+        truncated: false,
+      };
+    }
+
+    const maxEntries = Math.max(1, Math.min(MAX_TREE_ENTRIES, req.maxEntries ?? DEFAULT_TREE_MAX_ENTRIES));
+    const shownLines: string[] = [];
+    let usedTokens = 0;
+
+    for (const file of matching.slice(0, maxEntries)) {
+      const lineCount = file.content.length === 0 ? 0 : file.content.split(/\r?\n/).length;
+      const entryLine = `${file.relativePath} (${lineCount}L)`;
+      const candidate = shownLines.length === 0 ? entryLine : `${shownLines.join('\n')}\n${entryLine}`;
+      const candidateTokens = estimateTokens(candidate);
+      if (candidateTokens > remainingTokens) {
+        break;
+      }
+      shownLines.push(entryLine);
+      usedTokens = candidateTokens;
+    }
+
+    if (shownLines.length === 0) {
+      return {
+        request: req,
+        status: 'budget_exceeded',
+        note: `Tree listing exceeds remaining round token budget (${remainingTokens} tokens).`,
+        estimatedTokens: 0,
+        totalMatches,
+        shownMatches: 0,
+        truncated: true,
+      };
+    }
+
+    const shownMatches = shownLines.length;
+    const truncated = shownMatches < totalMatches;
+    return {
+      request: req,
+      status: 'fulfilled',
+      content: shownLines.join('\n'),
+      estimatedTokens: usedTokens,
+      totalMatches,
+      shownMatches,
+      truncated,
+    };
+  }
+
+  private resolveGit(
+    req: Extract<ContextPullItem, { kind: 'git' }>,
+    resolvedRoot: string,
+    scannedFiles: ScannedFile[],
+    remainingTokens: number,
+  ): ResolvedPullItem {
+    const allowedFiles = new Set(scannedFiles.map((f) => normalizeRelPath(f.relativePath)));
+    let safeRelPath: string | null = null;
+
+    if (req.path !== undefined) {
+      const trimmed = req.path.trim();
+      if (!trimmed || CONTROL_CHAR_RE.test(trimmed)) {
+        return {
+          request: req,
+          status: 'denied',
+          note: 'Invalid git path parameter.',
+          estimatedTokens: 0,
+        };
+      }
+      // Guard against git flag injection (leading '-') and git pathspec magic (leading ':')
+      if (trimmed.startsWith('-') || trimmed.startsWith(':')) {
+        return {
+          request: req,
+          status: 'denied',
+          note: `Blocked unsafe git path argument "${trimmed}" (flag or pathspec injection guard).`,
+          estimatedTokens: 0,
+        };
+      }
+
+      let absPath: string;
+      try {
+        absPath = resolveSafeSubpath(resolvedRoot, trimmed);
+      } catch {
+        return {
+          request: req,
+          status: 'denied',
+          note: `Blocked git path outside repository root: "${trimmed}".`,
+          estimatedTokens: 0,
+        };
+      }
+
+      const normalized = normalizeRelPath(path.relative(resolvedRoot, absPath));
+      if (normalized && normalized !== '.') {
+        if (normalized.startsWith('-') || normalized.startsWith('..')) {
+          return {
+            request: req,
+            status: 'denied',
+            note: `Blocked unsafe normalized git path: "${normalized}".`,
+            estimatedTokens: 0,
+          };
+        }
+        if (!isGitPathPermitted(normalized, resolvedRoot, allowedFiles)) {
+          return {
+            request: req,
+            status: 'denied',
+            note: `Blocked excluded or sensitive git path: "${normalized}".`,
+            estimatedTokens: 0,
+          };
+        }
+        safeRelPath = normalized;
+      }
+    }
+
+    const runGit = (args: string[]): string =>
+      execFileSync('git', args, {
+        cwd: resolvedRoot,
+        encoding: 'utf8',
+        timeout: GIT_TIMEOUT_MS,
+        maxBuffer: GIT_MAX_BUFFER_BYTES,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+
+    try {
+      let processedText = '';
+      const noteParts: string[] = [];
+
+      if (req.mode === 'status') {
+        const args = ['status', '--porcelain=v1', '-uall', ...(safeRelPath ? ['--', safeRelPath] : [])];
+        const raw = runGit(args);
+        const filtered = filterGitStatusOutput(raw, resolvedRoot, allowedFiles);
+        processedText = filtered.text.length > 0 ? filtered.text : '(clean working tree)';
+        if (filtered.omittedCount > 0) {
+          noteParts.push(`${filtered.omittedCount} excluded/sensitive path(s) omitted`);
+        }
+      } else if (req.mode === 'diff') {
+        const baseArgs = ['diff', '--no-ext-diff', '--no-textconv', '--no-color'];
+        let raw = runGit([...baseArgs, ...(safeRelPath ? ['--', safeRelPath] : [])]);
+        if (!raw.trim()) {
+          raw = runGit([...baseArgs, '--cached', ...(safeRelPath ? ['--', safeRelPath] : [])]);
+          if (raw.trim()) {
+            noteParts.push('staged diff');
+          }
+        }
+        if (!raw.trim()) {
+          processedText = '(no diff)';
+        } else {
+          const filtered = filterGitDiffOutput(raw, resolvedRoot, allowedFiles);
+          processedText = filtered.text.length > 0 ? filtered.text : '(no diff)';
+          if (filtered.omittedCount > 0) {
+            noteParts.push(`${filtered.omittedCount} sensitive file diff(s) omitted`);
+          }
+        }
+      } else {
+        const limit = Math.max(1, Math.min(MAX_GIT_LOG_LIMIT, req.limit ?? DEFAULT_GIT_LOG_LIMIT));
+        const args = [
+          'log',
+          '--no-color',
+          '-n',
+          String(limit),
+          '--pretty=format:%h %ad %an: %s',
+          '--date=short',
+          ...(safeRelPath ? ['--', safeRelPath] : []),
+        ];
+        const raw = runGit(args);
+        processedText = raw.trim().length > 0 ? redactSensitiveText(raw.trimEnd()) : '(no commits)';
+      }
+
+      const budgeted = truncateTextToTokenBudget(processedText, remainingTokens);
+      if (!budgeted) {
+        return {
+          request: req,
+          status: 'budget_exceeded',
+          note: `Git ${req.mode} output exceeds remaining round token budget (${remainingTokens} tokens).`,
+          estimatedTokens: 0,
+          truncated: true,
+        };
+      }
+
+      if (budgeted.truncated) {
+        noteParts.push('truncated to fit round token budget');
+      }
+
+      const note = noteParts.length > 0 ? noteParts.join('; ') : undefined;
+      return {
+        request: req,
+        status: 'fulfilled',
+        ...(safeRelPath ? { relativePath: safeRelPath } : {}),
+        content: budgeted.content,
+        ...(note ? { note } : {}),
+        estimatedTokens: budgeted.estimatedTokens,
+        truncated: budgeted.truncated,
+      };
+    } catch (err) {
+      const stderr =
+        err && typeof err === 'object' && 'stderr' in err && typeof (err as { stderr?: unknown }).stderr === 'string'
+          ? (err as { stderr: string }).stderr.trim()
+          : '';
+      const detail = stderr || (err instanceof Error ? err.message : String(err));
+      const lower = detail.toLowerCase();
+      if (lower.includes('not a git repository')) {
+        return {
+          request: req,
+          status: 'not_found',
+          note: 'Repository root is not a git repository.',
+          estimatedTokens: 0,
+        };
+      }
+      if (lower.includes('does not have any commits yet') || lower.includes('bad default revision')) {
+        return {
+          request: req,
+          status: 'not_found',
+          note: 'Git repository has no commits yet.',
+          estimatedTokens: 0,
+        };
+      }
+      return {
+        request: req,
+        status: 'invalid',
+        note: `Git ${req.mode} failed: ${redactSensitiveText(detail.slice(0, 240))}`,
+        estimatedTokens: 0,
+      };
+    }
   }
 
   private resolveLines(
@@ -234,6 +683,15 @@ export class ContextResolver {
       };
     }
 
+    const combinedIntervals =
+      prior && prior.contentSha256 === read.sha256
+        ? mergeIntervals([...prior.intervals, ...toEmit], 1)
+        : toEmit;
+    const coversWholeFile =
+      combinedIntervals.length === 1 &&
+      combinedIntervals[0]![0] === 1 &&
+      combinedIntervals[0]![1] >= totalLines;
+
     return {
       request: req,
       status: 'fulfilled',
@@ -242,10 +700,10 @@ export class ContextResolver {
       estimatedTokens: tokens,
       deliveredRecord: {
         relativePath: read.relativePath,
-        fidelity: startLine === 1 && endLine >= totalLines ? 'full' : 'sliced',
+        fidelity: coversWholeFile ? 'full' : 'sliced',
         intervals: toEmit,
         contentSha256: read.sha256,
-        snapshotText: startLine === 1 && endLine >= totalLines ? read.content : null,
+        snapshotText: coversWholeFile ? read.content : null,
       },
     };
   }

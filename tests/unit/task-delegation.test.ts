@@ -23,7 +23,7 @@ describe('Phase 8 intelligent task delegation', () => {
       taskType: 'architecture_review',
       taskDescription: 'Evaluate package boundaries',
     });
-    expect(arch.recommendedModel).toBe('Gemini 4 Neon');
+    expect(arch.recommendedModel).toBe('auto:best-pro');
     expect(arch.recommendedPreset).toBe('Best Quality');
     expect(arch.recommendedProfileId).toBe('architecture-expert');
     expect(arch.recommendedThinkingLevel).toBe('High');

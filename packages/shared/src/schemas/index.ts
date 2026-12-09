@@ -72,6 +72,17 @@ export const ContextPullItemSchema = z.discriminatedUnion('kind', [
     symbol: z.string().min(1).max(200),
     path: z.string().max(500).optional(),
   }),
+  z.object({
+    kind: z.literal('tree'),
+    glob: z.string().min(1).max(200).optional(),
+    maxEntries: z.number().int().min(1).max(500).optional(),
+  }),
+  z.object({
+    kind: z.literal('git'),
+    mode: z.enum(['status', 'diff', 'log']),
+    path: z.string().min(1).max(500).optional(),
+    limit: z.number().int().min(1).max(50).optional(),
+  }),
 ]);
 export type ContextPullItem = z.infer<typeof ContextPullItemSchema>;
 
@@ -80,6 +91,15 @@ export const ContextPullRequestSchema = z.object({
   requests: z.array(ContextPullItemSchema).min(1).max(12),
 });
 export type ContextPullRequest = z.infer<typeof ContextPullRequestSchema>;
+
+export const AttachmentInputItemSchema = z.union([
+  z.string().min(1),
+  z.object({
+    path: z.string().min(1).max(1_000),
+    media_resolution: z.string().min(1).max(64).optional(),
+  }),
+]);
+export type AttachmentInputItem = z.infer<typeof AttachmentInputItemSchema>;
 
 export const PrepareTaskInputSchema = z.object({
   task_description: z
@@ -92,17 +112,48 @@ export const PrepareTaskInputSchema = z.object({
   included_files: z.array(z.string().min(1)).optional(),
   excluded_files: z.array(z.string().min(1)).optional(),
   attachments: z
-    .array(z.string().min(1))
+    .array(AttachmentInputItemSchema)
     .max(10)
     .optional()
-    .describe('Optional local image file paths (.png, .jpg, .jpeg, .webp, .gif) to attach to the AI Studio chat.'),
+    .describe(
+      'Optional local multimodal attachments (path string or { path, media_resolution? }) to upload to AI Studio.',
+    ),
+  reference_urls: z
+    .array(
+      z
+        .string()
+        .url()
+        .max(2_048)
+        .refine((u) => /^https?:\/\//i.test(u), {
+          message: 'Reference URL must use http:// or https:// protocol',
+        }),
+    )
+    .max(20)
+    .optional()
+    .describe(
+      'Optional HTTP(S) reference URLs to include in the prompt and auto-enable AI Studio URL Context.',
+    ),
   context_budget: z.number().int().positive().max(1_000_000).optional(),
+  context_upload_threshold_tokens: z
+    .number()
+    .int()
+    .min(0)
+    .max(1_000_000)
+    .optional()
+    .describe(
+      'Estimated token threshold above which bundled context is uploaded as context-bundle.md instead of pasted into the textarea (default 35000; 0 disables).',
+    ),
   previous_task_id: z
     .string()
     .min(1)
     .max(128)
     .optional()
     .describe('Optional prior task ID to link the thread and skip re-sending unchanged files in follow-up tasks.'),
+  chat_url: z
+    .string()
+    .url()
+    .optional()
+    .describe('Optional AI Studio chat URL to resume thread ledger deduplication even without previous_task_id.'),
   context_mode: ContextModeSchema.default('auto').describe(
     'Context bundling mode: "auto" (delta when previous_task_id is set, full/tiered otherwise), "tiered", "explore_first", "full", "delta" (only modified or explicitly included files, no repo padding), or "none" (prompt only, zero repo files).',
   ),
@@ -194,6 +245,7 @@ export const DefaultsConfigSchema = z.object({
   actionTimeoutMs: z.number().int().positive(),
   generationTimeoutMs: z.number().int().positive(),
   defaultContextBudgetTokens: z.number().int().positive(),
+  contextUploadThresholdTokens: z.number().int().min(0).optional().default(35_000),
   selectedModel: z.string().nullable(),
   selectedPreset: z.string().nullable(),
   selectedSystemProfileId: z.string().nullable(),

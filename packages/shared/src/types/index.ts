@@ -143,6 +143,9 @@ export interface TaskRecord {
   contextManifestPath: string | null;
   contextSummaryPath: string | null;
   attachments: string[];
+  referenceUrls?: string[];
+  mediaResolution?: string | null;
+  contextBundlePath?: string | null;
   resultPath: string | null;
   patchPath: string | null;
   previousTaskId: string | null;
@@ -169,7 +172,17 @@ export interface AppliedBrowserSettings {
     temperature?: number | null;
   };
   warnings: string[];
+  extractionSource?: ExtractionSource;
 }
+
+export type ExtractionSource = 'clipboard_markdown' | 'dom_fallback';
+
+export type GenerationFinishReason =
+  | 'STOP'
+  | 'MAX_TOKENS'
+  | 'SAFETY'
+  | 'RECITATION'
+  | 'OTHER';
 
 export interface GenerationResult {
   taskId: string;
@@ -183,6 +196,9 @@ export interface GenerationResult {
   actualTokens?: number | null;
   tokenDelta?: number | null;
   chatUrl?: string | null;
+  finishReason?: GenerationFinishReason;
+  continuationCount?: number;
+  extractionSource?: ExtractionSource;
 }
 
 export interface BrowserHealthStatus {
