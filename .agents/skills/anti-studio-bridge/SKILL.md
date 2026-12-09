@@ -23,25 +23,25 @@ Use **Anti-Studio Bridge** (`anti_studio_*` MCP tools) whenever a task requires 
 ## Standard Quota-Saving Workflow
 
 1. **Check status & settings (lightweight)**:
-   - Call `anti_studio_status` (leave `launch_browser` false unless verifying live browser auth).
-   - Call `anti_studio_list_models` only when discovering/changing available AI Studio models, and `anti_studio_set_settings` to pick the user's preferred model/thinking level/profile.
-2. **Prepare deterministic context locally**:
-   - Call `anti_studio_prepare_task` with `repository_root`, `task_type`, `task_description`, and `auto_route: true`:
-     - **Default tiered context + autonomous pull**: For new tasks, `context_mode: "tiered"` (or `"auto"`) bundles a compact Repo Map, precision-sliced primary targets, and 1-hop dependency skeletons while enabling up to `max_pull_rounds` (default `2`) so AI Studio can automatically pull missing symbols, line ranges, searches, or references without extra Antigravity turns.
-     - **Targeted debugging & features**: Pass `focus_symbols` (known class/function/method names) and include exact error stack traces in `task_description` so the Context Engine prioritizes exact target symbols and line windows without reading files locally.
-     - **Large unfamiliar codebases & broad revamps**: Pass `context_mode: "explore_first"` so Round 1 runs fast `Low`-thinking triage over the Repo Map + symbol index, then automatically escalates to your configured thinking level (`High`) once AI Studio's requested files/symbols are delivered.
-     - **Multi-turn follow-ups**: Pass `previous_task_id` to inherit the saved `chatUrl` and use the SQLite `ThreadContextLedger` (`context_mode: "delta"` by default: skips unchanged files/intervals, upgrades skeletons on demand, and sends compact unified diff deltas for edited files instead of re-sending full contents). Pass `context_mode: "none"` for prompt-only follow-ups, or `strict_included_only: true` when pinning exact `included_files`.
-   - Do **not** manually read dozens of repository files yourself before calling `anti_studio_prepare_task`—the Context Engine handles scanning, nested `.gitignore`/secret filtering, AST symbol slicing, skeletonization, dependency ranking, and bundling outside your context window.
-   - Optionally call `anti_studio_inspect_context` to verify the selected file manifest before submission.
-3. **Submit & retrieve compact output**:
-   - Call `anti_studio_submit_task` with `task_id` (autonomous on-demand pull rounds run transparently via `FETCHING_CONTEXT` in the same AI Studio thread; override via `max_pull_rounds` if needed; use `wait_for_completion: false` + `anti_studio_await_task` long-poll for long High thinking tasks; `continue_session` defaults to `true` when `previous_task_id` or `chat_url` is present, or pass `continue_session: false` to force a fresh chat; `anti_studio_cancel_task` if aborting).
-   - Call `anti_studio_get_result` with `mode: "compact"` by default (includes summary, changed file list, and patch validation status). Only request `mode: "full"` or read `anti-studio://tasks/{taskId}/response` if essential details are missing.
+   - Call `anti_studio_status` (leave `launch_browser` false unless verifying live browser auth) or read resource `anti-studio://config/active`.
+   - Use `anti_studio_config` (`action: "list_models" | "discover_settings" | "get_settings" | "set_settings" | "manage_profiles" | "manage_presets"`) only when inspecting or changing active AI Studio settings/models.
+2. **Delegate in one shot (default) or step-by-step**:
+   - **Fast one-shot delegation**: Call `anti_studio_delegate` with `repository_root`, `task_type`, and `task_description` (runs deterministic `route + prepare + submit + await`, emits MCP progress updates, returns the compact result, and automatically attaches a non-destructive `patchPreview` when a diff is produced).
+   - **Fine-grained workflow**: Call `anti_studio_prepare_task` (with `auto_route: true`), optionally inspect via `anti_studio_inspect_context`, then call `anti_studio_submit_task` (`wait_for_completion: false` + `anti_studio_await_task` for long `High` thinking tasks) and `anti_studio_get_result` (`mode: "compact"` default; `mode: "full"` or `anti-studio://tasks/{taskId}/response` only when needed).
+   - **Context options** (supported by both `anti_studio_delegate` and `anti_studio_prepare_task`):
+     - **Default tiered context + autonomous pull**: `context_mode: "tiered"` (or `"auto"`) bundles a Repo Map, precision-sliced targets, and 1-hop dependency skeletons with up to `max_pull_rounds` (default `2`) autonomous pull rounds.
+     - **Targeted debugging & features**: Pass `focus_symbols` and include exact error stack traces in `task_description`.
+     - **Large unfamiliar codebases & broad revamps**: Pass `context_mode: "explore_first"` for fast `Low`-thinking Round 1 triage followed by automatic escalation to your configured thinking level.
+     - **Multi-turn follow-ups**: Pass `previous_task_id` (or `chat_url`) to inherit the saved `chatUrl` and use the SQLite `ThreadContextLedger` (`context_mode: "delta"` by default). Pass `context_mode: "none"` for prompt-only follow-ups, or `strict_included_only: true` when pinning `included_files`.
+   - Do **not** manually read dozens of repository files yourself before delegating—the Context Engine handles scanning, `.gitignore`/secret filtering, AST slicing, skeletonization, and bundling outside your context window.
+3. **Task management, routing & telemetry**:
+   - Use `anti_studio_tasks` (`action: "status" | "list" | "cancel" | "prune" | "analytics" | "route" | "plan"`) for lifecycle control, oversized-task planning, retention pruning, or telemetry.
 4. **Review, apply & verify patches safely**:
    - Never modify files automatically from raw model text.
-   - Call `anti_studio_preview_patch` first to validate paths, symlinks, hunks, and git cleanliness.
+   - Inspect the `patchPreview` returned by `anti_studio_delegate` or call `anti_studio_patch` with `action: "preview"` first to validate paths, symlinks, hunks, and git cleanliness.
    - Present the summary/diff to the user and wait for explicit approval.
-   - Only after user authorization, call `anti_studio_apply_patch` with `approved: true`, then call `anti_studio_verify_patch` (auto-detect or explicit `runner` such as `flutter_analyze` / `flutter_test`, or `npm_script`) to verify the repository cleanly. Use `anti_studio_rollback_patch` if needed.
-   - If `anti_studio_verify_patch` fails: fix only trivial 1–2 line lint/syntax issues directly; for non-trivial or multi-file analyze/compile/test failures, pass `tailOutput` back to the same Anti-Studio Bridge thread (`anti_studio_prepare_task` with `previous_task_id` + `anti_studio_submit_task` with `continue_session: true`) instead of debugging locally.
+   - Only after user authorization, call `anti_studio_patch` with `action: "apply", approved: true`, then call `anti_studio_patch` with `action: "verify"` (auto-detect or explicit `runner` such as `flutter_analyze` / `flutter_test`, or `npm_script`) to verify the repository cleanly. Use `anti_studio_patch` with `action: "rollback"` if needed.
+   - If verification fails: fix only trivial 1–2 line lint/syntax issues directly; for non-trivial or multi-file analyze/compile/test failures, pass `prepare_repair_on_failure: true` and `task_id` to `anti_studio_patch(action="verify")` to get a ready-to-submit `repair_task_id` in the same AI Studio thread and submit with `anti_studio_submit_task`.
 
 ## Guardrails
 

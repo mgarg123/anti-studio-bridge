@@ -3,85 +3,418 @@ import path from 'node:path';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import {
-  AwaitTaskInputSchema,
-  GetResultInputSchema,
-  ListTasksInputSchema,
   AntiStudioBridgeError,
+  AwaitTaskInputSchema,
+  type DelegateTaskInput,
+  DelegateTaskInputSchema,
+  GetResultInputSchema,
   PlanTaskInputSchema,
   PrepareTaskInputSchema,
+  PruneTasksInputSchema,
   RouteTaskInputSchema,
   SubmitTaskInputSchema,
-  TaskIdInputSchema,
-  toAntiStudioBridgeError,
+  type TasksToolInput,
+  TasksToolInputSchema,
 } from '@anti-studio-bridge/shared';
+import { previewPatch } from '@anti-studio-bridge/patch-engine';
 import {
   TaskOrchestrator,
+  buildAnalyticsReport,
+  deleteTaskAndArtifacts,
+  getArtifactDirectoryDiskSummary,
   planTaskDeterministically,
+  pruneOldTasks,
   routeTaskDeterministically,
 } from '@anti-studio-bridge/task-engine';
 import { type AiStudioRuntimeContext, errorResult, jsonTextResult } from './tool-helpers.js';
 
-export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext): void {
-  server.registerTool(
-    'anti_studio_route_task',
-    {
-      title: 'Route Anti-Studio Task Deterministically',
-      description:
-        'Determine optimal preset, system instruction profile, thinking level, and context budget for a task using local rule-based routing (zero LLM quota).',
-      inputSchema: RouteTaskInputSchema,
-    },
-    async (input) => {
-      try {
-        const decision = routeTaskDeterministically({
-          taskType: input.task_type,
-          taskDescription: input.task_description,
+export interface ToolProgressContext {
+  mcpReq?: {
+    _meta?: { progressToken?: string | number };
+    signal?: AbortSignal;
+    notify?: (notification: {
+      method: 'notifications/progress';
+      params: {
+        progressToken: string | number;
+        progress: number;
+        total: number;
+        message?: string;
+      };
+    }) => Promise<void>;
+  };
+}
+
+function createProgressSender(toolCtx?: ToolProgressContext) {
+  const progressToken = toolCtx?.mcpReq?._meta?.progressToken;
+  const notify = toolCtx?.mcpReq?.notify;
+  const sendProgress = (progress: number, total: number, message: string): void => {
+    if (progressToken === undefined || !notify) {
+      return;
+    }
+    void notify({
+      method: 'notifications/progress',
+      params: {
+        progressToken,
+        progress,
+        total,
+        message,
+      },
+    }).catch(() => undefined);
+  };
+  return { progressToken, sendProgress };
+}
+
+function prepareTaskWithRouting(
+  ctx: Pick<AiStudioRuntimeContext, 'settingsStore' | 'taskManager'>,
+  input: z.infer<typeof PrepareTaskInputSchema>,
+) {
+  let routingDecision = null;
+  let effectiveBudget = input.context_budget;
+
+  if (input.auto_route) {
+    routingDecision = routeTaskDeterministically({
+      taskType: input.task_type,
+      taskDescription: input.task_description,
+    });
+    const current = ctx.settingsStore.getSettings();
+    ctx.settingsStore.updateSettings({
+      ...(current.selectedModel === null
+        ? { selectedModel: routingDecision.recommendedModel }
+        : {}),
+      presetName: routingDecision.recommendedPreset,
+      systemProfileId: routingDecision.recommendedProfileId,
+      thinkingLevel: routingDecision.recommendedThinkingLevel,
+    });
+    if (!effectiveBudget) {
+      effectiveBudget = routingDecision.recommendedContextBudget;
+    }
+  }
+
+  const prepared = ctx.taskManager.prepareTask({
+    taskDescription: input.task_description,
+    taskType: input.task_type,
+    ...(input.repository_root ? { repositoryRoot: input.repository_root } : {}),
+    ...(input.included_files ? { includedFiles: input.included_files } : {}),
+    ...(input.excluded_files ? { excludedFiles: input.excluded_files } : {}),
+    ...(input.attachments ? { attachments: input.attachments } : {}),
+    ...(input.reference_urls ? { referenceUrls: input.reference_urls } : {}),
+    ...(effectiveBudget ? { contextBudget: effectiveBudget } : {}),
+    ...(input.context_upload_threshold_tokens !== undefined
+      ? { contextUploadThresholdTokens: input.context_upload_threshold_tokens }
+      : {}),
+    ...(input.previous_task_id ? { previousTaskId: input.previous_task_id } : {}),
+    ...(input.chat_url ? { chatUrl: input.chat_url } : {}),
+    contextMode: input.context_mode,
+    sliceLargeFiles: input.slice_large_files,
+    strictIncludedOnly: input.strict_included_only,
+    maxPullRounds: input.max_pull_rounds,
+    ...(input.focus_symbols ? { focusSymbols: input.focus_symbols } : {}),
+    ...(input.title ? { title: input.title } : {}),
+  });
+
+  return { prepared, routingDecision };
+}
+
+export async function executeTasksTool(
+  ctx: Pick<AiStudioRuntimeContext, 'paths' | 'taskStore' | 'settingsStore' | 'taskManager' | 'taskQueue'>,
+  input: TasksToolInput,
+): Promise<unknown> {
+  switch (input.action) {
+    case 'status': {
+      if (!input.task_id) {
+        throw new AntiStudioBridgeError('INVALID_INPUT', 'task_id is required for action="status".');
+      }
+      return ctx.taskStore.getTaskOrThrow(input.task_id);
+    }
+
+    case 'list': {
+      const tasks = ctx.taskStore.listTasks({
+        ...(input.status ? { status: input.status } : {}),
+        limit: input.limit ?? 20,
+      });
+      return {
+        count: tasks.length,
+        tasks: tasks.map((t) => ({
+          id: t.id,
+          taskType: t.taskType,
+          title: t.title,
+          status: t.status,
+          selectedModel: t.selectedModel,
+          thinkingLevel: t.thinkingLevel,
+          createdAt: t.createdAt,
+          completedAt: t.completedAt,
+        })),
+      };
+    }
+
+    case 'cancel': {
+      if (!input.task_id) {
+        throw new AntiStudioBridgeError('INVALID_INPUT', 'task_id is required for action="cancel".');
+      }
+      const task = ctx.taskStore.getTaskOrThrow(input.task_id);
+      const queueCancel = ctx.taskQueue.cancel(input.task_id);
+
+      if (queueCancel === 'cancelled_queued') {
+        const cancelled = ctx.taskManager.cancelTask(input.task_id, 'Cancelled while queued');
+        return {
+          cancelled: true,
+          task_id: cancelled.id,
+          status: cancelled.status,
+        };
+      }
+
+      if (queueCancel === 'aborted_active') {
+        await new Promise((r) => setTimeout(r, 400));
+        const updated = ctx.taskStore.getTaskOrThrow(input.task_id);
+        return {
+          cancelled: updated.status === 'CANCELLED',
+          task_id: updated.id,
+          status: updated.status,
+        };
+      }
+
+      if (task.status === 'COMPLETED' || task.status === 'CANCELLED') {
+        throw new AntiStudioBridgeError(
+          'INVALID_STATE_TRANSITION',
+          `Cannot cancel task ${input.task_id} because it is already ${task.status}.`,
+        );
+      }
+
+      const cancelled = ctx.taskManager.cancelTask(
+        input.task_id,
+        'Cancelled via anti_studio_tasks(action="cancel")',
+      );
+      return {
+        cancelled: true,
+        task_id: cancelled.id,
+        status: cancelled.status,
+      };
+    }
+
+    case 'prune': {
+      const parsed = PruneTasksInputSchema.safeParse({
+        ...(input.delete_task_id !== undefined ? { delete_task_id: input.delete_task_id } : {}),
+        ...(input.older_than_days !== undefined ? { older_than_days: input.older_than_days } : {}),
+        ...(input.keep_recent !== undefined ? { keep_recent: input.keep_recent } : {}),
+        ...(input.dry_run !== undefined ? { dry_run: input.dry_run } : {}),
+      });
+      if (!parsed.success) {
+        throw new AntiStudioBridgeError('INVALID_INPUT', parsed.error.issues.map((i) => i.message).join('; '));
+      }
+      if (parsed.data.delete_task_id) {
+        return deleteTaskAndArtifacts(ctx.taskStore, ctx.paths, parsed.data.delete_task_id);
+      }
+      return pruneOldTasks(ctx.taskStore, ctx.paths, {
+        olderThanDays: parsed.data.older_than_days,
+        keepRecent: parsed.data.keep_recent,
+        dryRun: parsed.data.dry_run,
+      });
+    }
+
+    case 'analytics': {
+      const report = buildAnalyticsReport(ctx.taskStore, input.window_days);
+      const disk = getArtifactDirectoryDiskSummary(ctx.paths);
+      return { ...report, disk };
+    }
+
+    case 'route': {
+      const parsed = RouteTaskInputSchema.safeParse({
+        task_description: input.task_description,
+        ...(input.task_type !== undefined ? { task_type: input.task_type } : {}),
+        ...(input.apply_settings !== undefined ? { apply_settings: input.apply_settings } : {}),
+      });
+      if (!parsed.success) {
+        throw new AntiStudioBridgeError(
+          'INVALID_INPUT',
+          parsed.error.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; '),
+        );
+      }
+      const decision = routeTaskDeterministically({
+        taskType: parsed.data.task_type,
+        taskDescription: parsed.data.task_description,
+      });
+      if (parsed.data.apply_settings) {
+        const current = ctx.settingsStore.getSettings();
+        ctx.settingsStore.updateSettings({
+          ...(current.selectedModel === null ? { selectedModel: decision.recommendedModel } : {}),
+          presetName: decision.recommendedPreset,
+          systemProfileId: decision.recommendedProfileId,
+          thinkingLevel: decision.recommendedThinkingLevel,
         });
-        if (input.apply_settings) {
-          const current = ctx.settingsStore.getSettings();
-          ctx.settingsStore.updateSettings({
-            ...(current.selectedModel === null ? { selectedModel: decision.recommendedModel } : {}),
-            presetName: decision.recommendedPreset,
-            systemProfileId: decision.recommendedProfileId,
-            thinkingLevel: decision.recommendedThinkingLevel,
-          });
+      }
+      return {
+        ...decision,
+        applied: parsed.data.apply_settings,
+      };
+    }
+
+    case 'plan': {
+      const parsed = PlanTaskInputSchema.safeParse({
+        task_description: input.task_description,
+        repository_root: input.repository_root,
+        ...(input.task_type !== undefined ? { task_type: input.task_type } : {}),
+        ...(input.context_budget !== undefined ? { context_budget: input.context_budget } : {}),
+        ...(input.included_files !== undefined ? { included_files: input.included_files } : {}),
+        ...(input.excluded_files !== undefined ? { excluded_files: input.excluded_files } : {}),
+      });
+      if (!parsed.success) {
+        throw new AntiStudioBridgeError(
+          'INVALID_INPUT',
+          parsed.error.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; '),
+        );
+      }
+      const defaults = ctx.settingsStore.getDefaults();
+      return planTaskDeterministically({
+        repositoryRoot: parsed.data.repository_root,
+        taskDescription: parsed.data.task_description,
+        taskType: parsed.data.task_type,
+        budgetTokens: parsed.data.context_budget ?? defaults.defaultContextBudgetTokens,
+        configDir: ctx.paths.configDir,
+        includedFiles: parsed.data.included_files,
+        excludedFiles: parsed.data.excluded_files,
+      });
+    }
+  }
+}
+
+export async function executeDelegateTask(
+  ctx: AiStudioRuntimeContext,
+  input: DelegateTaskInput,
+  toolCtx?: ToolProgressContext,
+): Promise<Record<string, unknown>> {
+  const { progressToken, sendProgress } = createProgressSender(toolCtx);
+  sendProgress(5, 100, 'Routing task and preparing deterministic context...');
+
+  const { prepared, routingDecision } = prepareTaskWithRouting(ctx, input);
+  const taskId = prepared.task.id;
+  sendProgress(
+    15,
+    100,
+    `Prepared ${taskId} (${prepared.manifest.files.length} files, ~${prepared.manifest.estimatedTokens} est. tokens)`,
+  );
+
+  const task = ctx.taskManager.beginSubmission(taskId, false);
+  const orchestrator = new TaskOrchestrator(
+    ctx.taskStore,
+    ctx.artifactStore,
+    ctx.settingsStore,
+    ctx.taskManager,
+    ctx.paths.configDir,
+  );
+
+  const scaledProgress = (progress: number, total: number, message: string): void => {
+    const ratio = total > 0 ? Math.max(0, Math.min(1, progress / total)) : 0;
+    const mapped = Math.round(20 + ratio * 75);
+    sendProgress(mapped, 100, message);
+  };
+
+  const queued = ctx.taskQueue.enqueue(
+    task.id,
+    async (signal) => {
+      await orchestrator.executeTask({
+        taskId: task.id,
+        browserClient: ctx.browserClient,
+        ...(input.continue_session !== undefined ? { continueSession: input.continue_session } : {}),
+        ...(input.chat_url ? { chatUrl: input.chat_url } : {}),
+        ...(input.timeout_ms !== undefined ? { timeoutMs: input.timeout_ms } : {}),
+        ...(input.max_pull_rounds !== undefined ? { maxPullRounds: input.max_pull_rounds } : {}),
+        signal,
+        onProgress: scaledProgress,
+      });
+    },
+    input.priority,
+  );
+
+  if (!input.wait_for_completion) {
+    queued.promise.catch(() => undefined);
+    return {
+      task_id: task.id,
+      status: 'SUBMITTING',
+      queuePosition: queued.position,
+      ...(routingDecision ? { autoRouting: routingDecision } : {}),
+      estimatedTokens: prepared.manifest.estimatedTokens,
+      selectedFilesCount: prepared.manifest.files.length,
+      message:
+        'Task prepared and queued. Call anti_studio_await_task to wait efficiently (or anti_studio_tasks(action="status") + anti_studio_get_result).',
+    };
+  }
+
+  sendProgress(20, 100, `Queued task ${task.id} (position ${queued.position})`);
+  let heartbeatProgress = 35;
+  const heartbeatTimer =
+    progressToken !== undefined
+      ? setInterval(() => {
+          heartbeatProgress = Math.min(95, heartbeatProgress + 5);
+          const latest = ctx.taskStore.getTask(task.id);
+          sendProgress(heartbeatProgress, 100, `Task ${task.id}: ${latest?.status ?? 'RUNNING'}`);
+        }, 10_000)
+      : null;
+  heartbeatTimer?.unref?.();
+
+  const reqSignal = toolCtx?.mcpReq?.signal;
+  const onClientAbort = () => {
+    ctx.taskQueue.cancel(task.id);
+  };
+  reqSignal?.addEventListener('abort', onClientAbort, { once: true });
+
+  try {
+    await queued.promise;
+  } finally {
+    if (heartbeatTimer !== null) {
+      clearInterval(heartbeatTimer);
+    }
+    reqSignal?.removeEventListener('abort', onClientAbort);
+  }
+
+  const completed = ctx.taskStore.getTaskOrThrow(task.id);
+  const compact = ctx.artifactStore.readResult(completed, 'compact');
+
+  let patchPreview: Record<string, unknown> | undefined;
+  if (completed.repositoryRoot) {
+    try {
+      const patchText = ctx.artifactStore.readPatch(completed, completed.repositoryRoot);
+      const preview = previewPatch(patchText, completed.repositoryRoot, {
+        allowDirtyFiles: input.allow_dirty,
+      });
+      patchPreview = {
+        patchPath: completed.patchPath,
+        valid: preview.valid,
+        canApplySafely: preview.canApplySafely,
+        files: preview.files,
+        totalInsertions: preview.totalInsertions,
+        totalDeletions: preview.totalDeletions,
+        dirtyFiles: preview.dirtyFiles,
+        issues: preview.issues,
+        ...(input.include_diff ? { patchText: preview.patchText } : {}),
+      };
+    } catch {
+      // No patch present in response (e.g. review/Q&A tasks)
+    }
+  }
+
+  sendProgress(100, 100, `Completed task ${completed.id}`);
+
+  return {
+    task_id: completed.id,
+    status: completed.status,
+    ...(completed.previousTaskId ? { previousTaskId: completed.previousTaskId } : {}),
+    ...(completed.chatUrl ? { chatUrl: completed.chatUrl } : {}),
+    ...(routingDecision ? { autoRouting: routingDecision } : {}),
+    estimatedTokens: prepared.manifest.estimatedTokens,
+    budgetTokens: prepared.manifest.budgetTokens,
+    selectedFilesCount: prepared.manifest.files.length,
+    compactResult: compact.text,
+    ...(patchPreview
+      ? {
+          patchPreview,
+          nextStep:
+            `Present patchPreview to the user and only call anti_studio_patch(action="apply", task_id="${completed.id}", approved=true) after explicit user approval.`,
         }
-        return jsonTextResult({
-          ...decision,
-          applied: input.apply_settings,
-        });
-      } catch (err) {
-        return errorResult(err);
-      }
-    },
-  );
+      : {}),
+  };
+}
 
-  server.registerTool(
-    'anti_studio_plan_task',
-    {
-      title: 'Plan Multi-Step Delegation',
-      description:
-        'Analyze repository context size for a task and split oversized workloads into budget-bounded sequential sub-tasks deterministically.',
-      inputSchema: PlanTaskInputSchema,
-    },
-    async (input) => {
-      try {
-        const defaults = ctx.settingsStore.getDefaults();
-        const plan = planTaskDeterministically({
-          repositoryRoot: input.repository_root,
-          taskDescription: input.task_description,
-          taskType: input.task_type,
-          budgetTokens: input.context_budget ?? defaults.defaultContextBudgetTokens,
-          configDir: ctx.paths.configDir,
-          includedFiles: input.included_files,
-          excludedFiles: input.excluded_files,
-        });
-        return jsonTextResult(plan);
-      } catch (err) {
-        return errorResult(err);
-      }
-    },
-  );
-
+export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext): void {
   server.registerTool(
     'anti_studio_prepare_task',
     {
@@ -92,50 +425,7 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
     },
     async (input) => {
       try {
-        let routingDecision = null;
-        let effectiveBudget = input.context_budget;
-
-        if (input.auto_route) {
-          routingDecision = routeTaskDeterministically({
-            taskType: input.task_type,
-            taskDescription: input.task_description,
-          });
-          const current = ctx.settingsStore.getSettings();
-          ctx.settingsStore.updateSettings({
-            ...(current.selectedModel === null
-              ? { selectedModel: routingDecision.recommendedModel }
-              : {}),
-            presetName: routingDecision.recommendedPreset,
-            systemProfileId: routingDecision.recommendedProfileId,
-            thinkingLevel: routingDecision.recommendedThinkingLevel,
-          });
-          if (!effectiveBudget) {
-            effectiveBudget = routingDecision.recommendedContextBudget;
-          }
-        }
-
-        const prepared = ctx.taskManager.prepareTask({
-          taskDescription: input.task_description,
-          taskType: input.task_type,
-          ...(input.repository_root ? { repositoryRoot: input.repository_root } : {}),
-          ...(input.included_files ? { includedFiles: input.included_files } : {}),
-          ...(input.excluded_files ? { excludedFiles: input.excluded_files } : {}),
-          ...(input.attachments ? { attachments: input.attachments } : {}),
-          ...(input.reference_urls ? { referenceUrls: input.reference_urls } : {}),
-          ...(effectiveBudget ? { contextBudget: effectiveBudget } : {}),
-          ...(input.context_upload_threshold_tokens !== undefined
-            ? { contextUploadThresholdTokens: input.context_upload_threshold_tokens }
-            : {}),
-          ...(input.previous_task_id ? { previousTaskId: input.previous_task_id } : {}),
-          ...(input.chat_url ? { chatUrl: input.chat_url } : {}),
-          contextMode: input.context_mode,
-          sliceLargeFiles: input.slice_large_files,
-          strictIncludedOnly: input.strict_included_only,
-          maxPullRounds: input.max_pull_rounds,
-          ...(input.focus_symbols ? { focusSymbols: input.focus_symbols } : {}),
-          ...(input.title ? { title: input.title } : {}),
-        });
-
+        const { prepared, routingDecision } = prepareTaskWithRouting(ctx, input);
         return jsonTextResult({
           task_id: prepared.task.id,
           status: prepared.task.status,
@@ -234,23 +524,7 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
           ctx.paths.configDir,
         );
 
-        const progressToken = toolCtx?.mcpReq?._meta?.progressToken;
-        const sendProgress = (progress: number, total: number, message: string): void => {
-          if (progressToken === undefined) {
-            return;
-          }
-          void toolCtx.mcpReq
-            .notify({
-              method: 'notifications/progress',
-              params: {
-                progressToken,
-                progress,
-                total,
-                message,
-              },
-            })
-            .catch(() => undefined);
-        };
+        const { progressToken, sendProgress } = createProgressSender(toolCtx);
 
         const queued = ctx.taskQueue.enqueue(
           task.id,
@@ -276,7 +550,7 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
             status: 'SUBMITTING',
             queuePosition: queued.position,
             message:
-              'Task queued for execution. Call anti_studio_await_task to wait efficiently (or poll anti_studio_get_task_status + anti_studio_get_result).',
+              'Task queued for execution. Call anti_studio_await_task to wait efficiently (or poll anti_studio_tasks(action="status") + anti_studio_get_result).',
           });
         }
 
@@ -412,75 +686,6 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
   );
 
   server.registerTool(
-    'anti_studio_cancel_task',
-    {
-      title: 'Cancel Anti-Studio Task',
-      description:
-        'Cancel a queued, submitting, or generating Anti-Studio Bridge task (stopping live AI Studio generation if active).',
-      inputSchema: TaskIdInputSchema,
-    },
-    async ({ task_id }) => {
-      try {
-        const task = ctx.taskStore.getTaskOrThrow(task_id);
-        const queueCancel = ctx.taskQueue.cancel(task_id);
-
-        if (queueCancel === 'cancelled_queued') {
-          const cancelled = ctx.taskManager.cancelTask(task_id, 'Cancelled while queued');
-          return jsonTextResult({
-            cancelled: true,
-            task_id: cancelled.id,
-            status: cancelled.status,
-          });
-        }
-
-        if (queueCancel === 'aborted_active') {
-          // Wait briefly for active promise catch handler to persist CANCELLED state
-          await new Promise((r) => setTimeout(r, 400));
-          const updated = ctx.taskStore.getTaskOrThrow(task_id);
-          return jsonTextResult({
-            cancelled: updated.status === 'CANCELLED',
-            task_id: updated.id,
-            status: updated.status,
-          });
-        }
-
-        if (task.status === 'COMPLETED' || task.status === 'CANCELLED') {
-          throw new AntiStudioBridgeError(
-            'INVALID_STATE_TRANSITION',
-            `Cannot cancel task ${task_id} because it is already ${task.status}.`,
-          );
-        }
-
-        const cancelled = ctx.taskManager.cancelTask(task_id, 'Cancelled via anti_studio_cancel_task');
-        return jsonTextResult({
-          cancelled: true,
-          task_id: cancelled.id,
-          status: cancelled.status,
-        });
-      } catch (err) {
-        return errorResult(err);
-      }
-    },
-  );
-
-  server.registerTool(
-    'anti_studio_get_task_status',
-    {
-      title: 'Get Anti-Studio Task Status',
-      description: 'Retrieve the current execution status and metadata of an Anti-Studio Bridge task.',
-      inputSchema: TaskIdInputSchema,
-    },
-    async ({ task_id }) => {
-      try {
-        const task = ctx.taskStore.getTaskOrThrow(task_id);
-        return jsonTextResult(task);
-      } catch (err) {
-        return errorResult(err);
-      }
-    },
-  );
-
-  server.registerTool(
     'anti_studio_get_result',
     {
       title: 'Get Anti-Studio Task Result',
@@ -501,31 +706,35 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
   );
 
   server.registerTool(
-    'anti_studio_list_tasks',
+    'anti_studio_tasks',
     {
-      title: 'List Anti-Studio Tasks',
-      description: 'List recent Anti-Studio Bridge tasks stored in local SQLite persistence.',
-      inputSchema: ListTasksInputSchema,
+      title: 'Anti-Studio Task Lifecycle, Telemetry, Routing & Planning',
+      description:
+        'Action-dispatched task management, telemetry, routing, and planning tool (action: status | list | cancel | prune | analytics | route | plan).',
+      inputSchema: TasksToolInputSchema,
     },
-    async ({ status, limit }) => {
+    async (input) => {
       try {
-        const tasks = ctx.taskStore.listTasks({
-          ...(status ? { status } : {}),
-          limit,
-        });
-        return jsonTextResult({
-          count: tasks.length,
-          tasks: tasks.map((t) => ({
-            id: t.id,
-            taskType: t.taskType,
-            title: t.title,
-            status: t.status,
-            selectedModel: t.selectedModel,
-            thinkingLevel: t.thinkingLevel,
-            createdAt: t.createdAt,
-            completedAt: t.completedAt,
-          })),
-        });
+        const result = await executeTasksTool(ctx, input);
+        return jsonTextResult(result);
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    'anti_studio_delegate',
+    {
+      title: 'One-Shot Anti-Studio Task Delegation',
+      description:
+        'Compound one-shot delegation tool that routes, prepares deterministic context, submits to AI Studio, awaits completion (emitting MCP notifications/progress when progressToken is provided), returns the compact result, and automatically attaches a non-destructive patch preview when a diff is detected.',
+      inputSchema: DelegateTaskInputSchema,
+    },
+    async (input, toolCtx) => {
+      try {
+        const result = await executeDelegateTask(ctx, input, toolCtx);
+        return jsonTextResult(result);
       } catch (err) {
         return errorResult(err);
       }

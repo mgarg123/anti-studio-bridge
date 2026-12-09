@@ -474,7 +474,11 @@ export class AiStudioClient implements AiStudioBrowserClient {
           onGenerationStarted,
           onPhaseChange,
         );
-        if (page.url().startsWith('https://aistudio.google.com') && !this.suppressIdleClose) {
+        if (
+          process.env.ANTI_STUDIO_WARM_STANDBY === '1' &&
+          page.url().startsWith('https://aistudio.google.com') &&
+          !this.suppressIdleClose
+        ) {
           void this.warmStandbyTab(page).catch(() => undefined);
         }
         return result;

@@ -27,6 +27,52 @@ export function registerAiStudioResources(server: McpServer, ctx: AiStudioRuntim
   );
 
   server.registerResource(
+    'active-config',
+    'anti-studio://config/active',
+    {
+      title: 'Anti-Studio Bridge Active Configuration',
+      description:
+        'Active RunSettings, available system instruction profile IDs, configuration presets, and cached model discovery metadata.',
+      mimeType: 'application/json',
+    },
+    async (uri) => {
+      const settings = ctx.settingsStore.getSettings();
+      const profiles = ctx.settingsStore.listSystemProfiles().map((p) => ({
+        id: p.id,
+        name: p.name,
+        builtIn: p.builtIn,
+      }));
+      const presets = ctx.settingsStore.listPresets().map((p) => ({
+        name: p.name,
+        thinkingLevel: p.thinkingLevel,
+        builtIn: p.builtIn,
+      }));
+      const cachedModels = ctx.settingsStore.getCachedDiscoveredModels();
+      return {
+        contents: [
+          {
+            uri: uri.href,
+            mimeType: 'application/json',
+            text: JSON.stringify(
+              {
+                currentSettings: settings,
+                systemInstructionProfiles: profiles,
+                presets,
+                cachedModelCount: cachedModels.discoveredModels.length,
+                lastDiscoveredModelsAt: cachedModels.lastDiscoveredAt,
+                lastDiscoveredSettingsAt:
+                  ctx.settingsStore.getLastDiscoveredSettings()?.discoveredAt ?? null,
+              },
+              null,
+              2,
+            ),
+          },
+        ],
+      };
+    },
+  );
+
+  server.registerResource(
     'task-response',
     new ResourceTemplate('anti-studio://tasks/{taskId}/response', { list: undefined }),
     {

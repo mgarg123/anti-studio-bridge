@@ -405,7 +405,22 @@ export const VerifyPatchInputSchema = z.object({
     .regex(/^[a-zA-Z0-9:_-]+$/)
     .optional(),
   timeout_ms: z.number().int().min(5000).max(600_000).optional(),
+  task_id: z
+    .string()
+    .min(1)
+    .max(128)
+    .optional()
+    .describe(
+      'Optional source task ID whose AI Studio thread (previous_task_id / chatUrl) should be inherited when prepare_repair_on_failure is true.',
+    ),
+  prepare_repair_on_failure: z
+    .boolean()
+    .default(false)
+    .describe(
+      'If true and verification fails, deterministically prepare a ready-to-submit follow-up repair_task_id bundling the failing tailOutput in the same AI Studio thread without modifying any files.',
+    ),
 });
+export type VerifyPatchInput = z.infer<typeof VerifyPatchInputSchema>;
 
 export const AnalyticsInputSchema = z.object({
   window_days: z.number().int().min(1).max(3650).optional(),
@@ -428,3 +443,159 @@ export const PruneTasksInputSchema = z.object({
   keep_recent: z.number().int().min(0).max(500).default(20),
   dry_run: z.boolean().default(true),
 });
+
+export const ConfigToolInputSchema = z.object({
+  action: z
+    .enum([
+      'get_settings',
+      'set_settings',
+      'list_models',
+      'discover_settings',
+      'manage_profiles',
+      'manage_presets',
+    ])
+    .describe('Configuration or discovery action to perform.'),
+  selectedModel: z.string().min(1).max(200).nullable().optional(),
+  thinkingLevel: ThinkingLevelSchema.nullable().optional(),
+  systemProfileId: z.string().min(1).max(100).nullable().optional(),
+  customSystemInstructions: z.string().max(32_000).nullable().optional(),
+  presetName: z.string().min(1).max(100).nullable().optional(),
+  tools: ToolTogglesSchema.optional(),
+  advanced: AdvancedRunSettingsSchema.optional(),
+  applyImmediately: z.boolean().optional(),
+  use_cache: z
+    .boolean()
+    .optional()
+    .describe('For list_models: return locally cached discovered models without opening the browser.'),
+  include_descriptions: z
+    .boolean()
+    .optional()
+    .describe('For list_models: include full model marketing descriptions.'),
+  model: z
+    .string()
+    .min(1)
+    .max(200)
+    .optional()
+    .describe('For discover_settings: optional model to select before inspecting Run Settings.'),
+  operation: z
+    .enum(['list', 'create', 'update', 'save', 'apply', 'delete'])
+    .optional()
+    .describe(
+      'Sub-operation for manage_profiles (list|create|update|delete) or manage_presets (list|save|apply|delete).',
+    ),
+  id: z.string().min(1).max(100).optional().describe('Profile ID for manage_profiles.'),
+  name: z.string().min(1).max(120).optional().describe('Profile or preset name.'),
+  description: z.string().max(500).optional().describe('Profile or preset description.'),
+  instructions: z
+    .string()
+    .min(1)
+    .max(32_000)
+    .optional()
+    .describe('System instructions text for manage_profiles.'),
+  preferredModel: z
+    .string()
+    .min(1)
+    .max(200)
+    .nullable()
+    .optional()
+    .describe('Preferred model for manage_presets save.'),
+});
+export type ConfigToolInput = z.infer<typeof ConfigToolInputSchema>;
+
+export const TasksToolInputSchema = z.object({
+  action: z
+    .enum(['status', 'list', 'cancel', 'prune', 'analytics', 'route', 'plan'])
+    .describe('Task lifecycle, telemetry, deterministic routing, or planning action.'),
+  task_id: z.string().min(1).max(128).optional().describe('Task ID (required for status and cancel).'),
+  status: TaskStatusSchema.optional().describe('Optional status filter for list.'),
+  limit: z.number().int().min(1).max(100).optional().describe('Maximum tasks to return for list (default 20).'),
+  delete_task_id: z
+    .string()
+    .min(1)
+    .max(128)
+    .optional()
+    .describe('For prune: delete a single specific task and all its artifacts.'),
+  older_than_days: z
+    .number()
+    .int()
+    .min(0)
+    .max(3650)
+    .optional()
+    .describe('For prune: prune tasks older than this many days (default 14).'),
+  keep_recent: z.number().int().min(0).max(500).optional().describe('For prune: keep N recent tasks (default 20).'),
+  dry_run: z.boolean().optional().describe('For prune: preview deletions without modifying disk/DB (default true).'),
+  window_days: z.number().int().min(1).max(3650).optional().describe('For analytics: lookback window in days.'),
+  task_description: z.string().min(1).max(100_000).optional().describe('Task description for route or plan.'),
+  task_type: TaskTypeSchema.optional().describe('Task type for route or plan.'),
+  apply_settings: z.boolean().optional().describe('For route: persist recommended settings (default false).'),
+  repository_root: z.string().min(1).optional().describe('Repository root path (required for plan).'),
+  context_budget: z.number().int().positive().max(1_000_000).optional().describe('Token budget for plan.'),
+  included_files: z.array(z.string().min(1)).optional().describe('Included files for plan.'),
+  excluded_files: z.array(z.string().min(1)).optional().describe('Excluded files for plan.'),
+});
+export type TasksToolInput = z.infer<typeof TasksToolInputSchema>;
+
+export const PatchToolInputSchema = z.object({
+  action: z
+    .enum(['preview', 'apply', 'rollback', 'verify'])
+    .describe('Patch workflow action: preview, apply (requires approved=true), rollback, or verify.'),
+  task_id: z
+    .string()
+    .min(1)
+    .max(128)
+    .optional()
+    .describe(
+      'Task ID (required for preview/apply/rollback; optional for verify to inherit previous_task_id/chatUrl when prepare_repair_on_failure=true).',
+    ),
+  repository_root: z
+    .string()
+    .min(1)
+    .optional()
+    .describe('Repository root path (required for verify; optional override for preview/apply/rollback).'),
+  patch_text: z.string().min(1).optional().describe('Optional raw diff/JSON edits override for preview or apply.'),
+  allow_dirty: z.boolean().default(false).describe('Allow preview/apply on files with uncommitted git changes.'),
+  include_diff: z.boolean().default(false).describe('For preview: include full unified diff text in response.'),
+  approved: z
+    .boolean()
+    .optional()
+    .describe('For apply: explicit user authorization is REQUIRED (must be true to modify files).'),
+  runner: VerifyPatchRunnerSchema.optional().describe('For verify: allowlisted verification runner (default auto).'),
+  npm_script: z
+    .string()
+    .regex(/^[a-zA-Z0-9:_-]+$/)
+    .optional()
+    .describe('For verify: npm script name when runner="npm_script".'),
+  timeout_ms: z.number().int().min(5000).max(600_000).optional().describe('For verify: timeout in ms.'),
+  prepare_repair_on_failure: z
+    .boolean()
+    .default(false)
+    .describe(
+      'For verify: if true and verification fails, deterministically prepare a ready-to-submit follow-up repair_task_id in the same AI Studio thread without modifying files.',
+    ),
+});
+export type PatchToolInput = z.infer<typeof PatchToolInputSchema>;
+
+export const DelegateTaskInputSchema = PrepareTaskInputSchema.extend({
+  auto_route: z
+    .boolean()
+    .default(true)
+    .describe('Automatically apply deterministic preset/profile/budget routing before preparing context.'),
+  wait_for_completion: z.boolean().default(true),
+  timeout_ms: z.number().int().min(5000).max(900_000).optional(),
+  priority: z.enum(['high', 'normal', 'low']).default('normal'),
+  continue_session: z
+    .boolean()
+    .optional()
+    .describe(
+      'Reuse the prior AI Studio chat thread instead of opening a new chat. Defaults to true when previous_task_id or chat_url is set.',
+    ),
+  allow_dirty: z
+    .boolean()
+    .default(false)
+    .describe('Passed to automatic non-destructive patch preview when a diff is detected.'),
+  include_diff: z
+    .boolean()
+    .default(false)
+    .describe('If true and a diff is detected, include raw unified diff text in the automatic patch preview.'),
+});
+export type DelegateTaskInput = z.infer<typeof DelegateTaskInputSchema>;

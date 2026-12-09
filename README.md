@@ -126,8 +126,8 @@ Copy `.env.example` to `.env` if you want to override runtime paths, browser exe
 
 - **`config/defaults.json`**: Default AI Studio URL (`https://aistudio.google.com/prompts/new_chat`), Chrome executable path, headless flag, `browserIdleTimeoutMs` (`120000`), timeouts (`navigationTimeoutMs`: `45000`, `actionTimeoutMs`: `15000`, `generationTimeoutMs`: `600000`), `defaultContextBudgetTokens` (`64000`), and initial model/preset/profile/thinking defaults (`selectedModel`: `"auto:best-pro"`, `selectedPreset`: `"Best Quality"`, `selectedSystemProfileId`: `"senior-software-engineer"`, `thinkingLevel`: `"High"`).
 - **`config/profiles.json`**:
-  - **Built-in System Instruction Profiles**: `senior-software-engineer`, `code-reviewer`, `implementation-engineer`, `architecture-expert`, `debugging-expert`, and `minimal-response` (plus user-created profiles via `anti_studio_manage_profiles`).
-  - **Built-in Configuration Presets**: `Best Quality` (`High` thinking), `Balanced` (`Medium` thinking), `Fast` (`Low` thinking), and `Custom` (plus user-saved presets via `anti_studio_manage_presets`).
+  - **Built-in System Instruction Profiles**: `senior-software-engineer`, `code-reviewer`, `implementation-engineer`, `architecture-expert`, `debugging-expert`, and `minimal-response` (plus user-created profiles via `anti_studio_config(action="manage_profiles")`).
+  - **Built-in Configuration Presets**: `Best Quality` (`High` thinking), `Balanced` (`Medium` thinking), `Fast` (`Low` thinking), and `Custom` (plus user-saved presets via `anti_studio_config(action="manage_presets")`).
 - **`config/exclusions.json`**: Default excluded directories (`node_modules`, `.git`, `dist`, `build`, `out`, `coverage`, `.next`, `.nuxt`, `.turbo`, `.cache`, `data/browser-profile`), excluded file globs (`.env`, `.env.*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.crt`, `*.cer`, `id_rsa`, `id_ed25519`, `*credentials*.json`, `*secrets*.json`, lockfiles), and excluded binary/asset extensions (`.png`, `.jpg`, `.pdf`, `.sqlite`, `.db`, etc.).
 
 ## Delegation Workflow
@@ -135,22 +135,17 @@ Copy `.env.example` to `.env` if you want to override runtime paths, browser exe
 Anti-Studio Bridge ships with an Antigravity delegation skill at [`.agents/skills/anti-studio-bridge/SKILL.md`](.agents/skills/anti-studio-bridge/SKILL.md) (copied to `~/.gemini/config/skills/anti-studio-bridge/SKILL.md` during `npm run install:global`). The standard quota-saving lifecycle is:
 
 1. **Check status & configure settings**:
-   - Call `anti_studio_status` (leave `launch_browser` false unless verifying live browser auth).
-   - Optionally call `anti_studio_list_models`, `anti_studio_discover_settings`, or `anti_studio_set_settings` to choose a model, thinking level, profile, or preset.
-2. **Plan or prepare context deterministically**:
-   - For oversized multi-package repositories, call `anti_studio_plan_task` to split work into budget-bounded sequential sub-tasks.
-   - Call `anti_studio_prepare_task` with `repository_root`, `task_type`, `task_description`, optional `auto_route: true` (automatic preset/profile/budget selection), optional `strict_included_only: true` (skip padding extra repo files beyond `included_files`), and optional `previous_task_id` (skips unchanged files in follow-ups).
-   - Optionally inspect the selected manifest and summary before submission with `anti_studio_inspect_context`.
-3. **Submit & await**:
-   - Call `anti_studio_submit_task` with `task_id`. Use `wait_for_completion: false` + `anti_studio_await_task` (exits immediately when done) for long `High` thinking tasks, `continue_session` (defaults to `true` when `previous_task_id` or `chat_url` is set) to resume the exact AI Studio thread, or `anti_studio_cancel_task` to abort.
-4. **Retrieve compact results**:
-   - Call `anti_studio_get_result` with `mode: "compact"` (default, returns summary + changed files + patch validation status) to avoid bloating Antigravity context, or `mode: "full"` / resource `anti-studio://tasks/{taskId}/response` when full output is needed.
-5. **Preview patch & obtain explicit user approval**:
-   - Call `anti_studio_preview_patch` to extract and validate the unified diff (path/symlink containment, hunk integrity, and `git status` cleanliness) without touching files.
+   - Call `anti_studio_status` (leave `launch_browser` false unless verifying live browser auth) or read `anti-studio://config/active`.
+   - Optionally call `anti_studio_config` (`action: "list_models" | "discover_settings" | "get_settings" | "set_settings" | "manage_profiles" | "manage_presets"`) to choose a model, thinking level, profile, or preset.
+2. **One-shot delegation or step-by-step execution**:
+   - **One-shot (`anti_studio_delegate`)**: Runs deterministic routing, context preparation, AI Studio submission, progress notifications, compact result extraction, and automatic non-destructive `patchPreview` in a single call.
+   - **Fine-grained**: Use `anti_studio_tasks(action="plan")` for oversized multi-package repositories, `anti_studio_prepare_task` + optional `anti_studio_inspect_context`, `anti_studio_submit_task` (`wait_for_completion: false` + `anti_studio_await_task` for long `High` thinking tasks), and `anti_studio_get_result` (`mode: "compact"` default, or `mode: "full"` / `anti-studio://tasks/{taskId}/response`).
+3. **Preview patch & obtain explicit user approval**:
+   - Review the automatic `patchPreview` from `anti_studio_delegate` or call `anti_studio_patch(action="preview", task_id=...)` to validate paths, symlinks, hunks, and `git status` cleanliness without touching files.
    - Present the diff summary to the user and wait for explicit authorization.
-6. **Apply, verify, or rollback**:
-   - Only after explicit approval, call `anti_studio_apply_patch` with `approved: true` (automatically saves a rollback backup in `data/patches/`).
-   - Call `anti_studio_verify_patch` to run repository tests cleanly and return a compact summary. If needed, restore original files with `anti_studio_rollback_patch`.
+4. **Apply, verify, or rollback**:
+   - Only after explicit approval, call `anti_studio_patch(action="apply", task_id=..., approved=true)` (automatically saves a rollback backup in `data/patches/`).
+   - Call `anti_studio_patch(action="verify", repository_root=..., task_id=..., prepare_repair_on_failure=true)` to run repository tests cleanly and optionally bundle failing output into a ready-to-submit `repair_task_id` in the same thread. Restore original files with `anti_studio_patch(action="rollback", task_id=...)` if needed.
 
 ## MCP Tools, Resources & Prompts Reference
 
@@ -161,34 +156,22 @@ See [docs/MCP_TOOLS.md](docs/MCP_TOOLS.md) for the full reference.
 | Category | Tool | Purpose |
 | --- | --- | --- |
 | Discovery & Health | `anti_studio_status` | Server health, browser auth/headless state, queue snapshot, active settings, optional `close_browser` / `verify_selectors`. |
-| Discovery & Health | `anti_studio_list_models` | Discover models from the visible AI Studio UI (`use_cache?`, `include_descriptions?`). |
-| Discovery & Health | `anti_studio_discover_settings` | Inspect visible Run Settings (thinking levels, tools, advanced controls) for a model. |
-| Configuration | `anti_studio_get_settings` | Retrieve active `RunSettings`, profile IDs, preset summaries, and last discovery timestamp. |
-| Configuration | `anti_studio_set_settings` | Update model, thinking level, profile, custom instructions, preset, tools, or advanced settings. |
-| Configuration | `anti_studio_manage_profiles` | `list`, `create`, `update`, or `delete` persistent system instruction profiles. |
-| Configuration | `anti_studio_manage_presets` | `list`, `save`, `apply`, or `delete` configuration presets. |
-| Planning & Context | `anti_studio_route_task` | Deterministic routing recommending preset, profile, thinking level, and context budget. |
-| Planning & Context | `anti_studio_plan_task` | Split oversized multi-module tasks into budget-bounded sequential sub-tasks. |
-| Planning & Context | `anti_studio_prepare_task` | Scan repo deterministically, bundle context under budget, and return compact manifest + `task_id`. |
-| Planning & Context | `anti_studio_inspect_context` | Inspect `context-manifest.json`, `context-summary.md`, and optional prompt preview. |
+| Configuration | `anti_studio_config` | Action-dispatched settings, discovery, profiles, and presets (`action: get_settings \| set_settings \| list_models \| discover_settings \| manage_profiles \| manage_presets`). |
+| One-Shot Delegation | `anti_studio_delegate` | Compound `route + prepare + submit + await` with MCP progress notifications, compact result, and automatic non-destructive patch preview. |
+| Context & Execution | `anti_studio_prepare_task` | Scan repo deterministically, bundle context under budget, and return compact manifest + `task_id`. |
+| Context & Execution | `anti_studio_inspect_context` | Inspect `context-manifest.json`, `context-summary.md`, and optional prompt preview. |
 | Execution | `anti_studio_submit_task` | Queue and run a prepared task (`wait_for_completion?`, `priority?`, `continue_session?`, `chat_url?`, `timeout_ms?`, `force_resubmit?`). |
 | Execution | `anti_studio_await_task` | Long-poll up to `timeout_ms` (default 45s), returning immediately on completion with the compact result. |
-| Execution | `anti_studio_cancel_task` | Cancel a queued or active task (clicks Stop in AI Studio if generating). |
-| Execution | `anti_studio_get_task_status` | Poll SQLite task lifecycle state. |
 | Execution | `anti_studio_get_result` | Retrieve completed output in `compact` (default: summary, changed files, patch status) or `full` mode. |
-| Execution | `anti_studio_list_tasks` | List recent tasks (`status?`, `limit?`). |
-| Patch & Verify | `anti_studio_preview_patch` | Extract and validate unified diff (realpath, hunks, git dirty check; `include_diff?`). |
-| Patch & Verify | `anti_studio_apply_patch` | Apply validated diff with `approved: true`, saving a rollback backup snapshot. |
-| Patch & Verify | `anti_studio_rollback_patch` | Restore original files and delete newly created files from backup. |
-| Patch & Verify | `anti_studio_verify_patch` | Safely run project tests (`npm test`, `cargo test`, `go test`, `pytest`, or `npm_script`) via `execFile`. |
-| Telemetry & Retention | `anti_studio_analytics` | Query SQLite telemetry, model stats, error codes, and estimated quota savings (`window_days?`). |
-| Telemetry & Retention | `anti_studio_prune_tasks` | Delete a specific task (`delete_task_id`) or prune old tasks/artifacts (`older_than_days`, `keep_recent`, `dry_run`). |
+| Tasks & Telemetry | `anti_studio_tasks` | Action-dispatched task lifecycle, routing, planning, pruning, and analytics (`action: status \| list \| cancel \| prune \| analytics \| route \| plan`). |
+| Patch & Verify | `anti_studio_patch` | Action-dispatched patch workflow (`action: preview \| apply \| rollback \| verify`); `apply` requires `approved: true`, `verify` supports `prepare_repair_on_failure`. |
 
 ### Resources (`anti-studio://*`)
 
 | URI | MIME Type | Description |
 | --- | --- | --- |
 | `anti-studio://analytics/summary` | `application/json` | Usage analytics and estimated Antigravity quota savings summary. |
+| `anti-studio://config/active` | `application/json` | Active `RunSettings`, profile IDs, preset summaries, and cached model discovery metadata. |
 | `anti-studio://tasks/{taskId}/response` | `text/markdown` | Full extracted AI Studio markdown response for a task. |
 | `anti-studio://tasks/{taskId}/patch` | `text/x-diff` | Extracted unified diff artifact for a task. |
 | `anti-studio://tasks/{taskId}/manifest` | `application/json` | Deterministic context manifest (`context-manifest.json`) for a task. |

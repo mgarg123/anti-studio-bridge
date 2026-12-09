@@ -1,158 +1,226 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import {
+  AntiStudioBridgeError,
+  type ConfigToolInput,
+  ConfigToolInputSchema,
+  DiscoverSettingsInputSchema,
   ManagePresetsInputSchema,
   ManageProfilesInputSchema,
   SetSettingsInputSchema,
 } from '@anti-studio-bridge/shared';
 import { type AiStudioRuntimeContext, errorResult, jsonTextResult } from './tool-helpers.js';
 
+export async function executeConfigTool(
+  ctx: Pick<AiStudioRuntimeContext, 'settingsStore' | 'browserClient'>,
+  input: ConfigToolInput,
+): Promise<unknown> {
+  switch (input.action) {
+    case 'get_settings': {
+      const settings = ctx.settingsStore.getSettings();
+      const profiles = ctx.settingsStore.listSystemProfiles().map((p) => ({
+        id: p.id,
+        name: p.name,
+        builtIn: p.builtIn,
+      }));
+      const presets = ctx.settingsStore.listPresets().map((p) => ({
+        name: p.name,
+        thinkingLevel: p.thinkingLevel,
+        builtIn: p.builtIn,
+      }));
+      return {
+        currentSettings: settings,
+        systemInstructionProfiles: profiles,
+        presets,
+        lastDiscoveredSettingsAt: ctx.settingsStore.getLastDiscoveredSettings()?.discoveredAt ?? null,
+      };
+    }
+
+    case 'set_settings': {
+      const parsed = SetSettingsInputSchema.safeParse({
+        ...(input.selectedModel !== undefined ? { selectedModel: input.selectedModel } : {}),
+        ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
+        ...(input.systemProfileId !== undefined ? { systemProfileId: input.systemProfileId } : {}),
+        ...(input.customSystemInstructions !== undefined
+          ? { customSystemInstructions: input.customSystemInstructions }
+          : {}),
+        ...(input.presetName !== undefined ? { presetName: input.presetName } : {}),
+        ...(input.tools !== undefined ? { tools: input.tools } : {}),
+        ...(input.advanced !== undefined ? { advanced: input.advanced } : {}),
+        ...(input.applyImmediately !== undefined ? { applyImmediately: input.applyImmediately } : {}),
+      });
+      if (!parsed.success) {
+        throw new AntiStudioBridgeError('INVALID_INPUT', parsed.error.issues.map((i) => i.message).join('; '));
+      }
+      const data = parsed.data;
+      const updated = ctx.settingsStore.updateSettings({
+        ...(data.selectedModel !== undefined ? { selectedModel: data.selectedModel } : {}),
+        ...(data.thinkingLevel !== undefined ? { thinkingLevel: data.thinkingLevel } : {}),
+        ...(data.systemProfileId !== undefined ? { systemProfileId: data.systemProfileId } : {}),
+        ...(data.customSystemInstructions !== undefined
+          ? { customSystemInstructions: data.customSystemInstructions }
+          : {}),
+        ...(data.presetName !== undefined ? { presetName: data.presetName } : {}),
+        ...(data.tools !== undefined ? { tools: data.tools } : {}),
+        ...(data.advanced !== undefined ? { advanced: data.advanced } : {}),
+      });
+
+      const appliedLive = data.applyImmediately
+        ? await ctx.browserClient.applySettingsLive({
+            requestedModel: updated.selectedModel,
+            thinkingLevel: updated.thinkingLevel,
+            systemInstructions: ctx.settingsStore.resolveEffectiveSystemInstructions(updated),
+            tools: updated.tools,
+            advanced: updated.advanced,
+          })
+        : null;
+
+      return {
+        updated: true,
+        settings: updated,
+        ...(appliedLive ? { appliedLive } : {}),
+      };
+    }
+
+    case 'list_models': {
+      const formatModels = (
+        models: Array<{
+          name: string;
+          identifier?: string;
+          description?: string;
+          selected?: boolean;
+        }>,
+      ) =>
+        models.map((m) => ({
+          name: m.name,
+          ...(m.identifier ? { identifier: m.identifier } : {}),
+          ...(m.selected !== undefined ? { selected: m.selected } : {}),
+          ...(input.include_descriptions && m.description ? { description: m.description } : {}),
+        }));
+
+      if (input.use_cache) {
+        const cached = ctx.settingsStore.getCachedDiscoveredModels();
+        return {
+          source: 'cache',
+          lastDiscoveredAt: cached.lastDiscoveredAt,
+          count: cached.discoveredModels.length,
+          models: formatModels(cached.discoveredModels),
+        };
+      }
+
+      const models = await ctx.browserClient.listModels();
+      ctx.settingsStore.saveDiscoveredModels(models);
+
+      return {
+        source: 'live_ui',
+        discoveredAt: new Date().toISOString(),
+        count: models.length,
+        models: formatModels(models),
+      };
+    }
+
+    case 'discover_settings': {
+      const parsed = DiscoverSettingsInputSchema.safeParse({
+        ...(input.model !== undefined ? { model: input.model } : {}),
+      });
+      if (!parsed.success) {
+        throw new AntiStudioBridgeError('INVALID_INPUT', parsed.error.issues.map((i) => i.message).join('; '));
+      }
+      const discovered = await ctx.browserClient.discoverRunSettings(parsed.data.model);
+      ctx.settingsStore.saveDiscoveredSettings(discovered);
+      return discovered;
+    }
+
+    case 'manage_profiles': {
+      const parsed = ManageProfilesInputSchema.safeParse({
+        action: input.operation ?? 'list',
+        ...(input.id !== undefined ? { id: input.id } : {}),
+        ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.description !== undefined ? { description: input.description } : {}),
+        ...(input.instructions !== undefined ? { instructions: input.instructions } : {}),
+      });
+      if (!parsed.success) {
+        throw new AntiStudioBridgeError('INVALID_INPUT', parsed.error.issues.map((i) => i.message).join('; '));
+      }
+      const op = parsed.data;
+      switch (op.action) {
+        case 'list':
+          return { profiles: ctx.settingsStore.listSystemProfiles() };
+        case 'create': {
+          const created = ctx.settingsStore.createSystemProfile({
+            id: op.id,
+            name: op.name,
+            description: op.description,
+            instructions: op.instructions,
+          });
+          return { created };
+        }
+        case 'update': {
+          const updated = ctx.settingsStore.updateSystemProfile(op.id, {
+            ...(op.name !== undefined ? { name: op.name } : {}),
+            ...(op.description !== undefined ? { description: op.description } : {}),
+            ...(op.instructions !== undefined ? { instructions: op.instructions } : {}),
+          });
+          return { updated };
+        }
+        case 'delete':
+          return ctx.settingsStore.deleteSystemProfile(op.id);
+      }
+    }
+
+    case 'manage_presets': {
+      const parsed = ManagePresetsInputSchema.safeParse({
+        action: input.operation ?? 'list',
+        ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.description !== undefined ? { description: input.description } : {}),
+        ...(input.preferredModel !== undefined ? { preferredModel: input.preferredModel } : {}),
+        ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
+        ...(input.systemProfileId !== undefined ? { systemProfileId: input.systemProfileId } : {}),
+        ...(input.tools !== undefined ? { tools: input.tools } : {}),
+        ...(input.advanced !== undefined ? { advanced: input.advanced } : {}),
+      });
+      if (!parsed.success) {
+        throw new AntiStudioBridgeError('INVALID_INPUT', parsed.error.issues.map((i) => i.message).join('; '));
+      }
+      const op = parsed.data;
+      switch (op.action) {
+        case 'list':
+          return { presets: ctx.settingsStore.listPresets() };
+        case 'save': {
+          const saved = ctx.settingsStore.savePreset({
+            name: op.name,
+            description: op.description,
+            preferredModel: op.preferredModel,
+            thinkingLevel: op.thinkingLevel,
+            systemProfileId: op.systemProfileId,
+            tools: op.tools,
+            advanced: op.advanced,
+          });
+          return { saved };
+        }
+        case 'apply': {
+          const settings = ctx.settingsStore.applyPreset(op.name);
+          return { appliedPreset: op.name, settings };
+        }
+        case 'delete':
+          return ctx.settingsStore.deletePreset(op.name);
+      }
+    }
+  }
+}
+
 export function registerConfigTools(server: McpServer, ctx: AiStudioRuntimeContext): void {
   server.registerTool(
-    'anti_studio_get_settings',
+    'anti_studio_config',
     {
-      title: 'Get Anti-Studio Settings',
+      title: 'Anti-Studio Bridge Configuration & Discovery',
       description:
-        'Retrieve current model, thinking level, system instruction profile IDs, and configuration presets.',
-    },
-    async () => {
-      try {
-        const settings = ctx.settingsStore.getSettings();
-        const profiles = ctx.settingsStore.listSystemProfiles().map((p) => ({
-          id: p.id,
-          name: p.name,
-          builtIn: p.builtIn,
-        }));
-        const presets = ctx.settingsStore.listPresets().map((p) => ({
-          name: p.name,
-          thinkingLevel: p.thinkingLevel,
-          builtIn: p.builtIn,
-        }));
-        return jsonTextResult({
-          currentSettings: settings,
-          systemInstructionProfiles: profiles,
-          presets,
-          lastDiscoveredSettingsAt: ctx.settingsStore.getLastDiscoveredSettings()?.discoveredAt ?? null,
-        });
-      } catch (err) {
-        return errorResult(err);
-      }
-    },
-  );
-
-  server.registerTool(
-    'anti_studio_set_settings',
-    {
-      title: 'Set Anti-Studio Settings',
-      description:
-        'Update Anti-Studio Bridge model selection, thinking level, system instruction profile, preset, or tool/advanced settings.',
-      inputSchema: SetSettingsInputSchema,
+        'Action-dispatched settings, model/Run Settings discovery, profile management, and preset management (action: get_settings | set_settings | list_models | discover_settings | manage_profiles | manage_presets).',
+      inputSchema: ConfigToolInputSchema,
     },
     async (input) => {
       try {
-        const updated = ctx.settingsStore.updateSettings({
-          ...(input.selectedModel !== undefined ? { selectedModel: input.selectedModel } : {}),
-          ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
-          ...(input.systemProfileId !== undefined ? { systemProfileId: input.systemProfileId } : {}),
-          ...(input.customSystemInstructions !== undefined
-            ? { customSystemInstructions: input.customSystemInstructions }
-            : {}),
-          ...(input.presetName !== undefined ? { presetName: input.presetName } : {}),
-          ...(input.tools !== undefined ? { tools: input.tools } : {}),
-          ...(input.advanced !== undefined ? { advanced: input.advanced } : {}),
-        });
-
-        const appliedLive = input.applyImmediately
-          ? await ctx.browserClient.applySettingsLive({
-              requestedModel: updated.selectedModel,
-              thinkingLevel: updated.thinkingLevel,
-              systemInstructions: ctx.settingsStore.resolveEffectiveSystemInstructions(updated),
-              tools: updated.tools,
-              advanced: updated.advanced,
-            })
-          : null;
-
-        return jsonTextResult({
-          updated: true,
-          settings: updated,
-          ...(appliedLive ? { appliedLive } : {}),
-        });
-      } catch (err) {
-        return errorResult(err);
-      }
-    },
-  );
-
-  server.registerTool(
-    'anti_studio_manage_profiles',
-    {
-      title: 'Manage System Instruction Profiles',
-      description:
-        'List, create, update, or delete persistent system instruction profiles.',
-      inputSchema: ManageProfilesInputSchema,
-    },
-    async (input) => {
-      try {
-        switch (input.action) {
-          case 'list':
-            return jsonTextResult({ profiles: ctx.settingsStore.listSystemProfiles() });
-          case 'create': {
-            const created = ctx.settingsStore.createSystemProfile({
-              id: input.id,
-              name: input.name,
-              description: input.description,
-              instructions: input.instructions,
-            });
-            return jsonTextResult({ created });
-          }
-          case 'update': {
-            const updated = ctx.settingsStore.updateSystemProfile(input.id, {
-              ...(input.name !== undefined ? { name: input.name } : {}),
-              ...(input.description !== undefined ? { description: input.description } : {}),
-              ...(input.instructions !== undefined ? { instructions: input.instructions } : {}),
-            });
-            return jsonTextResult({ updated });
-          }
-          case 'delete':
-            return jsonTextResult(ctx.settingsStore.deleteSystemProfile(input.id));
-        }
-      } catch (err) {
-        return errorResult(err);
-      }
-    },
-  );
-
-  server.registerTool(
-    'anti_studio_manage_presets',
-    {
-      title: 'Manage Configuration Presets',
-      description:
-        'List, save/update, apply, or delete saved Run Settings configuration presets.',
-      inputSchema: ManagePresetsInputSchema,
-    },
-    async (input) => {
-      try {
-        switch (input.action) {
-          case 'list':
-            return jsonTextResult({ presets: ctx.settingsStore.listPresets() });
-          case 'save': {
-            const saved = ctx.settingsStore.savePreset({
-              name: input.name,
-              description: input.description,
-              preferredModel: input.preferredModel,
-              thinkingLevel: input.thinkingLevel,
-              systemProfileId: input.systemProfileId,
-              tools: input.tools,
-              advanced: input.advanced,
-            });
-            return jsonTextResult({ saved });
-          }
-          case 'apply': {
-            const settings = ctx.settingsStore.applyPreset(input.name);
-            return jsonTextResult({ appliedPreset: input.name, settings });
-          }
-          case 'delete':
-            return jsonTextResult(ctx.settingsStore.deletePreset(input.name));
-        }
+        const result = await executeConfigTool(ctx, input);
+        return jsonTextResult(result);
       } catch (err) {
         return errorResult(err);
       }

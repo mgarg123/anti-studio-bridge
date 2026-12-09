@@ -29,6 +29,9 @@ import {
 import {
   type BrokerMessage,
   type BrokerMethod,
+  cleanupStaleUnixSocket,
+  isUnixSocketEndpoint,
+  isWindowsNamedPipe,
   resolveBrokerLockPath,
   resolveBrokerSocketPath,
 } from './protocol.js';
@@ -66,37 +69,43 @@ export class BrokerBrowserClient implements AiStudioBrowserClient {
     return this.sessionOptions.idleTimeoutMs ?? 120_000;
   }
 
+  public getSocketPath(): string {
+    return this.socketPath;
+  }
+
+  public getLockPath(): string {
+    return this.lockPath;
+  }
+
   public async launchForAuth(options?: { forceHeaded?: boolean }): Promise<BrowserHealthStatus> {
     return this.callBroker<BrowserHealthStatus>('launchForAuth', options ?? {});
   }
 
+  private notLaunchedHealthStatus(): BrowserHealthStatus {
+    return {
+      browserLaunched: false,
+      chromeExecutablePath: resolveChromeExecutable(this.sessionOptions.chromeExecutablePath),
+      profileDir: this.sessionOptions.profileDir,
+      currentUrl: null,
+      authState: 'unknown',
+      pageState: 'not_launched',
+      selectedModel: null,
+      availableThinkingLevels: [],
+    };
+  }
+
   public async getHealthStatus(): Promise<BrowserHealthStatus> {
-    if (process.platform !== 'win32' && !fs.existsSync(this.socketPath)) {
-      return {
-        browserLaunched: false,
-        chromeExecutablePath: resolveChromeExecutable(this.sessionOptions.chromeExecutablePath),
-        profileDir: this.sessionOptions.profileDir,
-        currentUrl: null,
-        authState: 'unknown',
-        pageState: 'not_launched',
-        selectedModel: null,
-        availableThinkingLevels: [],
-      };
+    if (isUnixSocketEndpoint(this.socketPath) && !fs.existsSync(this.socketPath)) {
+      return this.notLaunchedHealthStatus();
     }
 
     try {
       return await this.callBroker<BrowserHealthStatus>('getHealthStatus', {}, { spawnIfMissing: false });
     } catch {
-      return {
-        browserLaunched: false,
-        chromeExecutablePath: resolveChromeExecutable(this.sessionOptions.chromeExecutablePath),
-        profileDir: this.sessionOptions.profileDir,
-        currentUrl: null,
-        authState: 'unknown',
-        pageState: 'not_launched',
-        selectedModel: null,
-        availableThinkingLevels: [],
-      };
+      if (isUnixSocketEndpoint(this.socketPath)) {
+        await cleanupStaleUnixSocket(this.socketPath).catch(() => undefined);
+      }
+      return this.notLaunchedHealthStatus();
     }
   }
 
@@ -147,10 +156,16 @@ export class BrokerBrowserClient implements AiStudioBrowserClient {
   }
 
   public async close(): Promise<void> {
-    if (process.platform !== 'win32' && !fs.existsSync(this.socketPath)) {
+    if (isUnixSocketEndpoint(this.socketPath) && !fs.existsSync(this.socketPath)) {
       return;
     }
-    await this.callBroker('close', {}, { spawnIfMissing: false }).catch(() => undefined);
+    try {
+      await this.callBroker('close', {}, { spawnIfMissing: false });
+    } catch {
+      if (isUnixSocketEndpoint(this.socketPath)) {
+        await cleanupStaleUnixSocket(this.socketPath).catch(() => undefined);
+      }
+    }
   }
 
   public async disconnect(): Promise<void> {
@@ -167,8 +182,11 @@ export class BrokerBrowserClient implements AiStudioBrowserClient {
         try {
           return await connectSocket(this.socketPath);
         } catch {
-          if (process.platform !== 'win32' && fs.existsSync(this.socketPath)) {
-            fs.rmSync(this.socketPath, { force: true });
+          if (isUnixSocketEndpoint(this.socketPath)) {
+            const cleanupStatus = await cleanupStaleUnixSocket(this.socketPath);
+            if (cleanupStatus === 'alive') {
+              return await connectSocket(this.socketPath);
+            }
           }
 
           const configB64 = Buffer.from(
@@ -180,9 +198,16 @@ export class BrokerBrowserClient implements AiStudioBrowserClient {
             'utf8',
           ).toString('base64');
 
-          logger.info({ socketPath: this.socketPath }, 'Spawning shared browser broker daemon');
+          logger.info(
+            {
+              socketPath: this.socketPath,
+              transport: isWindowsNamedPipe(this.socketPath) ? 'named-pipe' : 'unix-socket',
+            },
+            'Spawning shared browser broker daemon',
+          );
           const child = spawn(process.execPath, [this.daemonEntryPath], {
             detached: true,
+            windowsHide: true,
             stdio: 'ignore',
             env: {
               ...process.env,
@@ -197,7 +222,7 @@ export class BrokerBrowserClient implements AiStudioBrowserClient {
             try {
               return await connectSocket(this.socketPath);
             } catch {
-              // Keep polling until daemon socket starts listening
+              // Keep polling until daemon socket/pipe starts listening
             }
           }
 
@@ -207,7 +232,11 @@ export class BrokerBrowserClient implements AiStudioBrowserClient {
           );
         }
       } finally {
-        fs.rmSync(this.lockPath, { force: true });
+        try {
+          fs.rmSync(this.lockPath, { force: true });
+        } catch {
+          // Ignore Windows EBUSY or transient cleanup failure
+        }
       }
     }
   }
@@ -346,18 +375,43 @@ export function createBrowserClient(
   return new BrokerBrowserClient(sessionOptions, aiStudioUrl);
 }
 
-function connectSocket(socketPath: string): Promise<net.Socket> {
+function connectSocket(socketPath: string, timeoutMs = 2_000): Promise<net.Socket> {
   return new Promise((resolve, reject) => {
     const sock = net.createConnection(socketPath);
+    let settled = false;
+
+    const cleanupListeners = () => {
+      clearTimeout(timer);
+      sock.off('error', onError);
+      sock.off('connect', onConnect);
+    };
+
     const onError = (err: Error) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanupListeners();
       sock.destroy();
       reject(err);
     };
-    sock.once('error', onError);
-    sock.once('connect', () => {
-      sock.off('error', onError);
+
+    const onConnect = () => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanupListeners();
       resolve(sock);
-    });
+    };
+
+    const timer = setTimeout(() => {
+      onError(new Error(`Timed out connecting to broker endpoint ${socketPath}`));
+    }, timeoutMs);
+    timer.unref?.();
+
+    sock.once('error', onError);
+    sock.once('connect', onConnect);
   });
 }
 
@@ -374,14 +428,30 @@ async function acquireSpawnLock(lockPath: string): Promise<void> {
       if (code !== 'EEXIST') {
         throw err;
       }
-      // Clean stale lock if owner PID is dead
+      // Clean stale lock if owner PID is dead or lock file is abandoned
       try {
         const pid = Number(fs.readFileSync(lockPath, 'utf8').trim());
         if (Number.isInteger(pid) && pid > 0) {
           try {
             process.kill(pid, 0);
-          } catch {
-            fs.rmSync(lockPath, { force: true });
+          } catch (killErr) {
+            if ((killErr as NodeJS.ErrnoException).code === 'ESRCH') {
+              try {
+                fs.rmSync(lockPath, { force: true });
+              } catch {
+                // Ignore transient unlink contention
+              }
+              continue;
+            }
+          }
+        } else {
+          const stat = fs.statSync(lockPath);
+          if (Date.now() - stat.mtimeMs > 15_000) {
+            try {
+              fs.rmSync(lockPath, { force: true });
+            } catch {
+              // Ignore transient unlink contention
+            }
             continue;
           }
         }

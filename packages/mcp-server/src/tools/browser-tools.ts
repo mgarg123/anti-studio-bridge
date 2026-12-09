@@ -1,6 +1,5 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
-import { DiscoverSettingsInputSchema } from '@anti-studio-bridge/shared';
 import { type AiStudioRuntimeContext, errorResult, jsonTextResult } from './tool-helpers.js';
 
 export function registerBrowserTools(server: McpServer, ctx: AiStudioRuntimeContext): void {
@@ -61,84 +60,6 @@ export function registerBrowserTools(server: McpServer, ctx: AiStudioRuntimeCont
           },
           cachedModelCount: cachedModels.discoveredModels.length,
         });
-      } catch (err) {
-        return errorResult(err);
-      }
-    },
-  );
-
-  server.registerTool(
-    'anti_studio_list_models',
-    {
-      title: 'List AI Studio Models',
-      description:
-        'Discover available models directly from the visible Google AI Studio interface and cache them locally.',
-      inputSchema: z.object({
-        use_cache: z
-          .boolean()
-          .optional()
-          .describe('Return locally cached discovered models without opening the browser.'),
-        include_descriptions: z
-          .boolean()
-          .optional()
-          .describe('If true, include full marketing descriptions (omitted by default to save quota).'),
-      }),
-    },
-    async ({ use_cache, include_descriptions }) => {
-      try {
-        const formatModels = (
-          models: Array<{
-            name: string;
-            identifier?: string;
-            description?: string;
-            selected?: boolean;
-          }>,
-        ) =>
-          models.map((m) => ({
-            name: m.name,
-            ...(m.identifier ? { identifier: m.identifier } : {}),
-            ...(m.selected !== undefined ? { selected: m.selected } : {}),
-            ...(include_descriptions && m.description ? { description: m.description } : {}),
-          }));
-
-        if (use_cache) {
-          const cached = ctx.settingsStore.getCachedDiscoveredModels();
-          return jsonTextResult({
-            source: 'cache',
-            lastDiscoveredAt: cached.lastDiscoveredAt,
-            count: cached.discoveredModels.length,
-            models: formatModels(cached.discoveredModels),
-          });
-        }
-
-        const models = await ctx.browserClient.listModels();
-        ctx.settingsStore.saveDiscoveredModels(models);
-
-        return jsonTextResult({
-          source: 'live_ui',
-          discoveredAt: new Date().toISOString(),
-          count: models.length,
-          models: formatModels(models),
-        });
-      } catch (err) {
-        return errorResult(err);
-      }
-    },
-  );
-
-  server.registerTool(
-    'anti_studio_discover_settings',
-    {
-      title: 'Discover AI Studio Run Settings',
-      description:
-        'Dynamically inspect the visible Run Settings in Google AI Studio for the current or specified model (thinking levels, tools, and advanced settings).',
-      inputSchema: DiscoverSettingsInputSchema,
-    },
-    async ({ model }) => {
-      try {
-        const discovered = await ctx.browserClient.discoverRunSettings(model);
-        ctx.settingsStore.saveDiscoveredSettings(discovered);
-        return jsonTextResult(discovered);
       } catch (err) {
         return errorResult(err);
       }

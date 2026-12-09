@@ -5,7 +5,13 @@ import { fileURLToPath } from 'node:url';
 import { createLogger, toAntiStudioBridgeError } from '@anti-studio-bridge/shared';
 import { AiStudioClient, type ExecutePromptRequest } from '../ai-studio/client.js';
 import type { BrowserSessionOptions } from '../session/profile-manager.js';
-import type { BrokerMessage, BrokerRequest } from './protocol.js';
+import {
+  type BrokerMessage,
+  type BrokerRequest,
+  cleanupStaleUnixSocket,
+  isUnixSocketEndpoint,
+  probeSocketAlive,
+} from './protocol.js';
 
 const logger = createLogger('browser:broker-daemon');
 
@@ -28,12 +34,16 @@ export async function startBrokerDaemon(config: BrokerDaemonConfig): Promise<Run
   let idleExitTimer: NodeJS.Timeout | null = null;
   let closed = false;
 
-  if (process.platform !== 'win32' && fs.existsSync(config.socketPath)) {
-    const alive = await probeSocketAlive(config.socketPath);
-    if (alive) {
+  if (isUnixSocketEndpoint(config.socketPath)) {
+    const cleanupStatus = await cleanupStaleUnixSocket(config.socketPath);
+    if (cleanupStatus === 'alive') {
       throw new Error(`Broker socket is already active at ${config.socketPath}`);
     }
-    fs.rmSync(config.socketPath, { force: true });
+    if (cleanupStatus === 'removed') {
+      logger.info({ socketPath: config.socketPath }, 'Removed stale Unix broker socket');
+    }
+  } else if (await probeSocketAlive(config.socketPath)) {
+    throw new Error(`Broker socket is already active at ${config.socketPath}`);
   }
 
   const clearExitTimer = () => {
@@ -208,7 +218,7 @@ export async function startBrokerDaemon(config: BrokerDaemonConfig): Promise<Run
     server.once('error', reject);
     server.listen(config.socketPath, () => {
       server.off('error', reject);
-      if (process.platform !== 'win32') {
+      if (isUnixSocketEndpoint(config.socketPath)) {
         try {
           fs.chmodSync(config.socketPath, 0o600);
         } catch {
@@ -219,6 +229,17 @@ export async function startBrokerDaemon(config: BrokerDaemonConfig): Promise<Run
     });
   });
 
+  const cleanupSocketOnExit = () => {
+    if (isUnixSocketEndpoint(config.socketPath)) {
+      try {
+        fs.rmSync(config.socketPath, { force: true });
+      } catch {
+        // Best-effort cleanup on process exit
+      }
+    }
+  };
+  process.once('exit', cleanupSocketOnExit);
+
   logger.info({ socketPath: config.socketPath, pid: process.pid }, 'Browser broker daemon listening');
   scheduleExitIfQuiet();
 
@@ -227,6 +248,7 @@ export async function startBrokerDaemon(config: BrokerDaemonConfig): Promise<Run
       return;
     }
     closed = true;
+    process.off('exit', cleanupSocketOnExit);
     clearExitTimer();
     for (const sock of activeConnections) {
       sock.destroy();
@@ -234,7 +256,7 @@ export async function startBrokerDaemon(config: BrokerDaemonConfig): Promise<Run
     activeConnections.clear();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await client.close().catch(() => undefined);
-    if (process.platform !== 'win32') {
+    if (isUnixSocketEndpoint(config.socketPath)) {
       fs.rmSync(config.socketPath, { force: true });
     }
   }
@@ -245,33 +267,18 @@ export async function startBrokerDaemon(config: BrokerDaemonConfig): Promise<Run
   };
 }
 
-function probeSocketAlive(socketPath: string): Promise<boolean> {
-  return new Promise((resolve) => {
-    const sock = net.createConnection(socketPath);
-    const timer = setTimeout(() => {
-      sock.destroy();
-      resolve(false);
-    }, 500);
-    sock.once('connect', () => {
-      clearTimeout(timer);
-      sock.destroy();
-      resolve(true);
-    });
-    sock.once('error', () => {
-      clearTimeout(timer);
-      sock.destroy();
-      resolve(false);
-    });
-  });
-}
-
 function isExecutedDirectly(): boolean {
   const entry = process.argv[1];
   if (!entry) {
     return false;
   }
   try {
-    return fs.realpathSync(fileURLToPath(import.meta.url)) === fs.realpathSync(entry);
+    const currentReal = fs.realpathSync(fileURLToPath(import.meta.url));
+    const entryReal = fs.realpathSync(entry);
+    if (process.platform === 'win32') {
+      return currentReal.toLowerCase() === entryReal.toLowerCase();
+    }
+    return currentReal === entryReal;
   } catch {
     return false;
   }
@@ -291,6 +298,9 @@ if (isExecutedDirectly()) {
       };
       process.once('SIGINT', () => void handleSignal());
       process.once('SIGTERM', () => void handleSignal());
+      if (process.platform === 'win32') {
+        process.once('SIGBREAK', () => void handleSignal());
+      }
     })
     .catch((err) => {
       logger.error({ err }, 'Failed to start browser broker daemon');

@@ -1,5 +1,4 @@
 import type { McpServer } from '@modelcontextprotocol/server';
-import { registerAnalyticsTools } from './analytics-tools.js';
 import { registerBrowserTools } from './browser-tools.js';
 import { registerConfigTools } from './config-tools.js';
 import { registerPatchTools } from './patch-tools.js';
@@ -13,5 +12,4 @@ export function registerAiStudioTools(server: McpServer, ctx: AiStudioRuntimeCon
   registerConfigTools(server, ctx);
   registerTaskTools(server, ctx);
   registerPatchTools(server, ctx);
-  registerAnalyticsTools(server, ctx);
 }

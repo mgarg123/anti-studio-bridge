@@ -62,34 +62,35 @@ describe('MCP stdio server smoke test', () => {
         result?: { tools?: Array<{ name: string }> };
       };
       const toolNames = (toolsResp.result?.tools ?? []).map((t) => t.name);
-      expect(toolNames).toContain('anti_studio_status');
-      expect(toolNames).toContain('anti_studio_list_models');
-      expect(toolNames).toContain('anti_studio_discover_settings');
-      expect(toolNames).toContain('anti_studio_manage_profiles');
-      expect(toolNames).toContain('anti_studio_manage_presets');
-      expect(toolNames).toContain('anti_studio_route_task');
-      expect(toolNames).toContain('anti_studio_plan_task');
-      expect(toolNames).toContain('anti_studio_prepare_task');
-      expect(toolNames).toContain('anti_studio_inspect_context');
-      expect(toolNames).toContain('anti_studio_submit_task');
-      expect(toolNames).toContain('anti_studio_await_task');
-      expect(toolNames).toContain('anti_studio_cancel_task');
-      expect(toolNames).toContain('anti_studio_preview_patch');
-      expect(toolNames).toContain('anti_studio_apply_patch');
-      expect(toolNames).toContain('anti_studio_rollback_patch');
-      expect(toolNames).toContain('anti_studio_verify_patch');
-      expect(toolNames).toContain('anti_studio_analytics');
-      expect(toolNames).toContain('anti_studio_prune_tasks');
+      expect(toolNames).toHaveLength(10);
+      expect(toolNames).toEqual(
+        expect.arrayContaining([
+          'anti_studio_status',
+          'anti_studio_config',
+          'anti_studio_prepare_task',
+          'anti_studio_inspect_context',
+          'anti_studio_submit_task',
+          'anti_studio_await_task',
+          'anti_studio_get_result',
+          'anti_studio_tasks',
+          'anti_studio_patch',
+          'anti_studio_delegate',
+        ]),
+      );
+      expect(toolNames).not.toContain('anti_studio_list_models');
+      expect(toolNames).not.toContain('anti_studio_preview_patch');
+      expect(toolNames).not.toContain('anti_studio_route_task');
 
-      // Test anti_studio_manage_profiles create + list
+      // Test anti_studio_config (manage_profiles create + get_settings)
       send({
         jsonrpc: '2.0',
         id: 21,
         method: 'tools/call',
         params: {
-          name: 'anti_studio_manage_profiles',
+          name: 'anti_studio_config',
           arguments: {
-            action: 'create',
+            action: 'manage_profiles',
+            operation: 'create',
             id: 'custom-qa',
             name: 'QA Engineer',
             description: 'Test focus',
@@ -155,14 +156,17 @@ describe('MCP stdio server smoke test', () => {
       };
       expect(inspectBody.promptPreview).toContain('Selected Repository Context');
 
-      // Cancel the READY task cleanly via anti_studio_cancel_task
+      // Cancel the READY task cleanly via anti_studio_tasks(action="cancel")
       send({
         jsonrpc: '2.0',
         id: 5,
         method: 'tools/call',
         params: {
-          name: 'anti_studio_cancel_task',
-          arguments: { task_id: body.task_id },
+          name: 'anti_studio_tasks',
+          arguments: {
+            action: 'cancel',
+            task_id: body.task_id,
+          },
         },
       });
       await waitFor(() => responses.some((r) => r['id'] === 5));
@@ -177,14 +181,15 @@ describe('MCP stdio server smoke test', () => {
       expect(cancelBody.cancelled).toBe(true);
       expect(cancelBody.status).toBe('CANCELLED');
 
-      // Test anti_studio_route_task
+      // Test anti_studio_tasks(action="route")
       send({
         jsonrpc: '2.0',
         id: 6,
         method: 'tools/call',
         params: {
-          name: 'anti_studio_route_task',
+          name: 'anti_studio_tasks',
           arguments: {
+            action: 'route',
             task_description: 'Audit security boundaries',
             task_type: 'security_review',
           },
@@ -208,9 +213,9 @@ describe('MCP stdio server smoke test', () => {
       const resList = responses.find((r) => r['id'] === 7) as {
         result?: { resources?: Array<{ uri: string }> };
       };
-      expect((resList.result?.resources ?? []).map((r) => r.uri)).toContain(
-        'anti-studio://analytics/summary',
-      );
+      const resourceUris = (resList.result?.resources ?? []).map((r) => r.uri);
+      expect(resourceUris).toContain('anti-studio://analytics/summary');
+      expect(resourceUris).toContain('anti-studio://config/active');
 
       send({
         jsonrpc: '2.0',
@@ -226,6 +231,23 @@ describe('MCP stdio server smoke test', () => {
         totalTasks?: number;
       };
       expect(analyticsJson.totalTasks).toBeGreaterThanOrEqual(1);
+
+      send({
+        jsonrpc: '2.0',
+        id: 81,
+        method: 'resources/read',
+        params: { uri: 'anti-studio://config/active' },
+      });
+      await waitFor(() => responses.some((r) => r['id'] === 81));
+      const configRead = responses.find((r) => r['id'] === 81) as {
+        result?: { contents?: Array<{ text?: string }> };
+      };
+      const activeConfigJson = JSON.parse(configRead.result?.contents?.[0]?.text ?? '{}') as {
+        currentSettings?: { selectedModel?: string | null };
+        systemInstructionProfiles?: Array<{ id: string }>;
+      };
+      expect(activeConfigJson.currentSettings).toBeDefined();
+      expect((activeConfigJson.systemInstructionProfiles ?? []).some((p) => p.id === 'custom-qa')).toBe(true);
 
       // Test MCP prompts/list + prompts/get
       send({ jsonrpc: '2.0', id: 9, method: 'prompts/list', params: {} });
