@@ -405,6 +405,13 @@ export const VerifyPatchInputSchema = z.object({
     .regex(/^[a-zA-Z0-9:_-]+$/)
     .optional(),
   timeout_ms: z.number().int().min(5000).max(600_000).optional(),
+  test_paths: z
+    .array(z.string().min(1).max(500))
+    .max(50)
+    .optional()
+    .describe(
+      'Optional relative test/file paths to scope verification (e.g., ["test/update_prompt_dialog_test.dart"] for flutter_test, dart_test, flutter_analyze, pytest, or npm_test).',
+    ),
   task_id: z
     .string()
     .min(1)
@@ -566,6 +573,11 @@ export const PatchToolInputSchema = z.object({
     .optional()
     .describe('For verify: npm script name when runner="npm_script".'),
   timeout_ms: z.number().int().min(5000).max(600_000).optional().describe('For verify: timeout in ms.'),
+  test_paths: z
+    .array(z.string().min(1).max(500))
+    .max(50)
+    .optional()
+    .describe('For verify: optional relative test/file paths to scope verification.'),
   prepare_repair_on_failure: z
     .boolean()
     .default(false)

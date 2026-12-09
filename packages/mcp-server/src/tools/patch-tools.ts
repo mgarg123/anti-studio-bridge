@@ -76,6 +76,7 @@ export async function executeVerifyPatch(
     repositoryRoot: input.repository_root,
     ...(input.runner ? { runner: input.runner } : {}),
     ...(input.npm_script ? { npmScript: input.npm_script } : {}),
+    ...(input.test_paths ? { testPaths: input.test_paths } : {}),
     ...(input.timeout_ms ? { timeoutMs: input.timeout_ms } : {}),
   });
 
@@ -206,6 +207,7 @@ export async function executePatchTool(
         ...(input.runner !== undefined ? { runner: input.runner } : {}),
         ...(input.npm_script !== undefined ? { npm_script: input.npm_script } : {}),
         ...(input.timeout_ms !== undefined ? { timeout_ms: input.timeout_ms } : {}),
+        ...(input.test_paths !== undefined ? { test_paths: input.test_paths } : {}),
         ...(input.task_id !== undefined ? { task_id: input.task_id } : {}),
         prepare_repair_on_failure: input.prepare_repair_on_failure,
       });

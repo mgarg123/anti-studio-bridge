@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { AntiStudioBridgeError, type VerifyPatchRunner } from '@anti-studio-bridge/shared';
+import { AntiStudioBridgeError, resolveSafeSubpath, type VerifyPatchRunner } from '@anti-studio-bridge/shared';
 
 const execFileAsync = promisify(execFile);
 
@@ -10,6 +10,7 @@ export interface VerifyPatchTestsOptions {
   repositoryRoot: string;
   runner?: VerifyPatchRunner;
   npmScript?: string;
+  testPaths?: string[];
   timeoutMs?: number;
 }
 
@@ -34,6 +35,17 @@ export async function runPostPatchVerification(
   }
 
   const resolvedCmd = resolveVerificationCommand(resolvedRoot, options.runner, options.npmScript);
+  if (options.testPaths && options.testPaths.length > 0) {
+    const safePaths = options.testPaths.map((p) => {
+      if (p.startsWith('-')) {
+        throw new AntiStudioBridgeError('INVALID_INPUT', `Invalid test path: ${p}`);
+      }
+      return path.relative(resolvedRoot, resolveSafeSubpath(resolvedRoot, p));
+    });
+    const args =
+      resolvedCmd.cmd === 'npm' ? [...resolvedCmd.args, '--', ...safePaths] : [...resolvedCmd.args, ...safePaths];
+    resolvedCmd.args = args;
+  }
   const startedAt = Date.now();
 
   try {
