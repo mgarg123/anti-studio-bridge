@@ -85,7 +85,9 @@ function prepareTaskWithRouting(
         : {}),
       presetName: routingDecision.recommendedPreset,
       systemProfileId: routingDecision.recommendedProfileId,
-      thinkingLevel: routingDecision.recommendedThinkingLevel,
+      ...(current.thinkingLevel === null
+        ? { thinkingLevel: routingDecision.recommendedThinkingLevel }
+        : {}),
     });
     if (!effectiveBudget) {
       effectiveBudget = routingDecision.recommendedContextBudget;
@@ -241,7 +243,7 @@ export async function executeTasksTool(
           ...(current.selectedModel === null ? { selectedModel: decision.recommendedModel } : {}),
           presetName: decision.recommendedPreset,
           systemProfileId: decision.recommendedProfileId,
-          thinkingLevel: decision.recommendedThinkingLevel,
+          ...(current.thinkingLevel === null ? { thinkingLevel: decision.recommendedThinkingLevel } : {}),
         });
       }
       return {

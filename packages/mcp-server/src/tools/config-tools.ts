@@ -36,17 +36,24 @@ export async function executeConfigTool(
     }
 
     case 'set_settings': {
+      const raw = input as Record<string, unknown>;
+      const selectedModel = input.selectedModel ?? (raw.selected_model as string | null | undefined);
+      const thinkingLevel = input.thinkingLevel ?? (raw.thinking_level as string | null | undefined);
+      const systemProfileId = input.systemProfileId ?? (raw.system_profile_id as string | undefined);
+      const customSystemInstructions =
+        input.customSystemInstructions ?? (raw.custom_system_instructions as string | null | undefined);
+      const presetName = input.presetName ?? (raw.preset_name as string | undefined);
+      const applyImmediately = input.applyImmediately ?? (raw.apply_immediately as boolean | undefined);
+
       const parsed = SetSettingsInputSchema.safeParse({
-        ...(input.selectedModel !== undefined ? { selectedModel: input.selectedModel } : {}),
-        ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
-        ...(input.systemProfileId !== undefined ? { systemProfileId: input.systemProfileId } : {}),
-        ...(input.customSystemInstructions !== undefined
-          ? { customSystemInstructions: input.customSystemInstructions }
-          : {}),
-        ...(input.presetName !== undefined ? { presetName: input.presetName } : {}),
+        ...(selectedModel !== undefined ? { selectedModel } : {}),
+        ...(thinkingLevel !== undefined ? { thinkingLevel } : {}),
+        ...(systemProfileId !== undefined ? { systemProfileId } : {}),
+        ...(customSystemInstructions !== undefined ? { customSystemInstructions } : {}),
+        ...(presetName !== undefined ? { presetName } : {}),
         ...(input.tools !== undefined ? { tools: input.tools } : {}),
         ...(input.advanced !== undefined ? { advanced: input.advanced } : {}),
-        ...(input.applyImmediately !== undefined ? { applyImmediately: input.applyImmediately } : {}),
+        ...(applyImmediately !== undefined ? { applyImmediately } : {}),
       });
       if (!parsed.success) {
         throw new AntiStudioBridgeError('INVALID_INPUT', parsed.error.issues.map((i) => i.message).join('; '));
