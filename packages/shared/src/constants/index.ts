@@ -57,6 +57,10 @@ export const DEFAULT_CHROME_CANDIDATES_MACOS = [
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   '/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary',
   '/Applications/Chromium.app/Contents/MacOS/Chromium',
+  '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser',
+  '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+  '/Applications/Vivaldi.app/Contents/MacOS/Vivaldi',
+  '/Applications/Opera.app/Contents/MacOS/Opera',
 ] as const;
 
 export const DEFAULT_CHROME_CANDIDATES_LINUX = [
@@ -67,6 +71,13 @@ export const DEFAULT_CHROME_CANDIDATES_LINUX = [
   '/snap/bin/chromium',
   '/usr/local/bin/google-chrome',
   '/usr/local/bin/chromium',
+  '/usr/bin/brave-browser',
+  '/usr/bin/brave',
+  '/snap/bin/brave',
+  '/usr/bin/microsoft-edge',
+  '/usr/bin/microsoft-edge-stable',
+  '/usr/bin/vivaldi',
+  '/usr/bin/opera',
 ] as const;
 
 export function getWindowsChromeCandidates(
@@ -83,7 +94,10 @@ export function getWindowsChromeCandidates(
     'Google\\Chrome Beta\\Application\\chrome.exe',
     'Google\\Chrome SxS\\Application\\chrome.exe',
     'Chromium\\Application\\chrome.exe',
+    'BraveSoftware\\Brave-Browser\\Application\\brave.exe',
     'Microsoft\\Edge\\Application\\msedge.exe',
+    'Vivaldi\\Application\\vivaldi.exe',
+    'Programs\\Opera\\opera.exe',
   ];
 
   const candidates: string[] = [];
