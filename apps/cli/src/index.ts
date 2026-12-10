@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import path from 'node:path';
 import readline from 'node:readline/promises';
 import { stdin as input, stdout as output } from 'node:process';
 import {
@@ -10,7 +11,17 @@ import {
 import { BrowserSessionManager, collectDomDiagnostics, createBrowserClient } from '@anti-studio-bridge/browser';
 import { applyPatchSafely, previewPatch, rollbackPatch, runPostPatchVerification } from '@anti-studio-bridge/patch-engine';
 import { runDoctor } from './doctor.js';
-import { installAntiStudioBridge, uninstallAntiStudioBridge } from './install.js';
+import {
+  type ClientRegistrationResult,
+  type McpClientId,
+  detectMcpClients,
+  registerMcpClient,
+} from './clients.js';
+import {
+  installAntiStudioBridge,
+  resolveStableNodeExecutable,
+  uninstallAntiStudioBridge,
+} from './install.js';
 import {
   SettingsStore,
   TaskArtifactStore,
@@ -103,20 +114,102 @@ async function main(): Promise<void> {
           : args.includes('--headed')
             ? false
             : undefined;
-        const installResult = installAntiStudioBridge({
-          paths,
-          skipBuild: true,
-          ...(headlessFlag !== undefined ? { headless: headlessFlag } : {}),
-        });
+        const allClientsFlag = args.includes('--all');
+        const clientsIdx = args.indexOf('--clients');
+        const clientsFlag =
+          clientsIdx >= 0 && clientsIdx + 1 < args.length ? args[clientsIdx + 1] : undefined;
+
+        const allTargets = detectMcpClients();
+        const detectedTargets = allTargets.filter((c) => c.detected);
+        let selectedIds: McpClientId[];
+
+        if (clientsFlag) {
+          const requested = new Set(
+            clientsFlag
+              .split(',')
+              .map((s) => s.trim().toLowerCase())
+              .filter(Boolean),
+          );
+          selectedIds = allTargets
+            .filter((c) => requested.has(c.id))
+            .map((c) => c.id);
+        } else if (allClientsFlag || !input.isTTY) {
+          selectedIds = (detectedTargets.length > 0
+            ? detectedTargets
+            : allTargets.filter((c) => c.id === 'antigravity')
+          ).map((c) => c.id);
+        } else {
+          const promptTargets =
+            detectedTargets.length > 0
+              ? detectedTargets
+              : allTargets.filter((c) => c.id === 'antigravity');
+          console.log('\nDetected MCP clients:');
+          promptTargets.forEach((c, idx) => {
+            console.log(`  [${idx + 1}] ${c.name} (${c.configPath})`);
+          });
+          console.log('  [A] All detected (default)');
+          const rl = readline.createInterface({ input, output });
+          const answer = (
+            await rl.question(
+              'Select clients to configure (comma-separated numbers, or press Enter for All): ',
+            )
+          ).trim();
+          rl.close();
+
+          if (!answer || answer.toLowerCase() === 'a' || answer.toLowerCase() === 'all') {
+            selectedIds = promptTargets.map((c) => c.id);
+          } else {
+            const picks = answer
+              .split(',')
+              .map((s) => Number.parseInt(s.trim(), 10) - 1)
+              .filter((idx) => Number.isInteger(idx) && idx >= 0 && idx < promptTargets.length);
+            selectedIds = [...new Set(picks.map((idx) => promptTargets[idx]!.id))];
+          }
+        }
+
+        const installResult = selectedIds.includes('antigravity')
+          ? installAntiStudioBridge({
+              paths,
+              skipBuild: true,
+              ...(headlessFlag !== undefined ? { headless: headlessFlag } : {}),
+            })
+          : null;
+
+        const nodeExecutable = resolveStableNodeExecutable();
+        const serverEntryPath = path.join(paths.rootDir, 'packages', 'mcp-server', 'dist', 'index.js');
+        const registeredClients: ClientRegistrationResult[] = [];
+
+        if (installResult) {
+          registeredClients.push({
+            id: 'antigravity',
+            name: 'Antigravity',
+            configPath: installResult.mcpConfigPath,
+            status: 'registered',
+          });
+        }
+
+        for (const target of allTargets) {
+          if (target.id === 'antigravity' || !selectedIds.includes(target.id)) {
+            continue;
+          }
+          registeredClients.push(
+            registerMcpClient(target, {
+              nodeExecutable,
+              serverEntryPath,
+            }),
+          );
+        }
+
         const finalReport = runDoctor(paths, taskStore, settingsStore);
         console.log(
           JSON.stringify(
             {
               setupComplete: finalReport.overallOk,
               installResult,
+              registeredClients,
               doctor: finalReport,
               nextStep:
-                'Refresh MCP servers in Antigravity (Additional Options ... > MCP Servers > Refresh) or start a new session.',
+                'Restart or refresh MCP servers in your selected client(s) to start using anti-studio-bridge.',
             },
             null,
             2,
