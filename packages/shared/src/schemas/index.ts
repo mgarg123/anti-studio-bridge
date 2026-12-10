@@ -33,13 +33,19 @@ export const RunSettingsSchema = z.object({
 
 export const SetSettingsInputSchema = z.object({
   selectedModel: z.string().min(1).max(200).nullable().optional(),
+  selected_model: z.string().min(1).max(200).nullable().optional(),
   thinkingLevel: ThinkingLevelSchema.nullable().optional(),
+  thinking_level: ThinkingLevelSchema.nullable().optional(),
   systemProfileId: z.string().min(1).max(100).nullable().optional(),
+  system_profile_id: z.string().min(1).max(100).nullable().optional(),
   customSystemInstructions: z.string().max(32_000).nullable().optional(),
+  custom_system_instructions: z.string().max(32_000).nullable().optional(),
   presetName: z.string().min(1).max(100).nullable().optional(),
+  preset_name: z.string().min(1).max(100).nullable().optional(),
   tools: ToolTogglesSchema.optional(),
   advanced: AdvancedRunSettingsSchema.optional(),
   applyImmediately: z.boolean().optional(),
+  apply_immediately: z.boolean().optional(),
 });
 
 export const ContextModeSchema = z.enum(['auto', 'tiered', 'explore_first', 'full', 'delta', 'none']);
@@ -463,13 +469,19 @@ export const ConfigToolInputSchema = z.object({
     ])
     .describe('Configuration or discovery action to perform.'),
   selectedModel: z.string().min(1).max(200).nullable().optional(),
+  selected_model: z.string().min(1).max(200).nullable().optional(),
   thinkingLevel: ThinkingLevelSchema.nullable().optional(),
+  thinking_level: ThinkingLevelSchema.nullable().optional(),
   systemProfileId: z.string().min(1).max(100).nullable().optional(),
+  system_profile_id: z.string().min(1).max(100).nullable().optional(),
   customSystemInstructions: z.string().max(32_000).nullable().optional(),
+  custom_system_instructions: z.string().max(32_000).nullable().optional(),
   presetName: z.string().min(1).max(100).nullable().optional(),
+  preset_name: z.string().min(1).max(100).nullable().optional(),
   tools: ToolTogglesSchema.optional(),
   advanced: AdvancedRunSettingsSchema.optional(),
   applyImmediately: z.boolean().optional(),
+  apply_immediately: z.boolean().optional(),
   use_cache: z
     .boolean()
     .optional()
