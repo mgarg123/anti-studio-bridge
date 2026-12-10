@@ -261,8 +261,9 @@ export class BrowserSessionManager {
       const isProfileLocked =
         msg.includes('ProcessSingleton') ||
         msg.includes('SingletonLock') ||
-        msg.includes('lock') ||
-        msg.includes('already in use');
+        /Failed to create.*Singleton/i.test(msg) ||
+        /profile.*already in use/i.test(msg) ||
+        /user data dir.*in use/i.test(msg);
 
       throw new AntiStudioBridgeError(
         'BROWSER_NOT_AVAILABLE',
