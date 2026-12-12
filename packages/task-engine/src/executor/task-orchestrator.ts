@@ -91,10 +91,10 @@ export interface TaskOrchestrationResult {
   roundsArtifactPath: string | null;
 }
 
-const DEFAULT_MAX_PULL_ROUNDS = 2;
-const DEFAULT_MAX_ROUND_TOKENS = 8_000;
+const DEFAULT_MAX_PULL_ROUNDS = 5;
+const DEFAULT_MAX_ROUND_TOKENS = 20_000;
 const DEFAULT_MAX_CONTINUATION_TURNS = 2;
-const MAX_TOTAL_PULL_TOKENS = 24_000;
+const MAX_TOTAL_PULL_TOKENS = 80_000;
 const MAX_LEDGER_SNAPSHOT_BYTES = 128 * 1024;
 
 export class TaskOrchestrator {
@@ -132,7 +132,7 @@ export class TaskOrchestrator {
 
     const canPull = Boolean(task.repositoryRoot && fs.existsSync(task.repositoryRoot));
     const maxPullRounds = canPull
-      ? Math.max(0, Math.min(4, input.maxPullRounds ?? DEFAULT_MAX_PULL_ROUNDS))
+      ? Math.max(0, Math.min(10, input.maxPullRounds ?? DEFAULT_MAX_PULL_ROUNDS))
       : 0;
     const maxRoundTokens = input.maxRoundTokens ?? DEFAULT_MAX_ROUND_TOKENS;
 
