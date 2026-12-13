@@ -87,18 +87,29 @@ export const AI_STUDIO_SELECTORS = {
     '[role="combobox"][aria-label*="model" i]',
   ],
 
-  // Model options inside opened picker/menu/dialog/drawer
+  // Model options inside opened picker/menu/dialog/drawer (prefer scoped modal/overlay before bare carousel)
+  modelPickerOpenCandidates: [
+    'ms-model-selector-modal',
+    '.cdk-overlay-container [role="listbox"]',
+    '.cdk-overlay-container ms-model-carousel-row',
+    '[role="dialog"] ms-model-carousel-row',
+    '[role="listbox"]',
+  ],
   modelOptionCandidates: [
-    'ms-model-carousel-row button:not([aria-label="Star model"]):not([aria-label="Copy to clipboard"])',
+    'ms-model-selector-modal ms-model-carousel-row button:not([aria-label="Star model"]):not([aria-label="Copy to clipboard"]):not([aria-label*="Info" i]):not([aria-label*="Learn more" i])',
     'ms-model-selector-modal [role="option"]',
-    'ms-model-selector-modal button',
+    '.cdk-overlay-container ms-model-carousel-row button:not([aria-label="Star model"]):not([aria-label="Copy to clipboard"]):not([aria-label*="Info" i]):not([aria-label*="Learn more" i])',
     '.cdk-overlay-container [role="option"]',
     '.cdk-overlay-container [role="menuitem"]',
     '[role="listbox"] [role="option"]',
     'mat-option',
+    'ms-model-carousel-row button:not([aria-label="Star model"]):not([aria-label="Copy to clipboard"]):not([aria-label*="Info" i]):not([aria-label*="Learn more" i])',
+    'ms-model-selector-modal button:not([aria-label="Close panel"]):not([aria-label="Star model"]):not([aria-label="Copy to clipboard"])',
   ],
   modelSelectorCloseCandidates: [
-    'button[aria-label="Close panel"]',
+    'ms-model-selector-modal button[aria-label="Close panel"]',
+    '.cdk-overlay-container button[aria-label="Close panel"]',
+    '[role="dialog"] button[aria-label="Close panel"]',
   ],
 
   // Run settings drawer/panel toggle & container

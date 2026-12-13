@@ -59,6 +59,13 @@ describe('P0.1 Context Pull Protocol & Lightweight Repo Map', () => {
     expect(preamble).toContain('"skeleton"` | `"full"`');
     expect(preamble).toContain('1-25 (default 12)');
     expect(preamble).toContain('~6000 est. tokens per round (~18000 est. tokens total across all rounds)');
+
+    const unlimitedPreamble = buildPullProtocolPreamble(null, {
+      maxRoundTokens: 20_000,
+      maxTotalPullTokens: null,
+    });
+    expect(unlimitedPreamble).toContain('unlimited rounds available');
+    expect(unlimitedPreamble).toContain('~20000 est. tokens per round (unlimited across rounds)');
   });
 
   it('gracefully clamps >12 context-pull requests instead of failing validation', () => {

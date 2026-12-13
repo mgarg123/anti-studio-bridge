@@ -104,7 +104,7 @@ export interface PrepareTaskParams {
   sliceLargeFiles?: boolean;
   strictIncludedOnly?: boolean;
   fileFidelityOverrides?: Map<string, 'skeleton' | 'full'>;
-  maxPullRounds?: number;
+  maxPullRounds?: number | null;
   focusSymbols?: string[];
   title?: string;
 }

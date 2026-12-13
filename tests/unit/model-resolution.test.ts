@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   findBestModelMatch,
   isCapabilityAlias,
+  matchesModelName,
   resolveModelSelection,
 } from '@anti-studio-bridge/browser';
 import type { DiscoveredModel } from '@anti-studio-bridge/shared';
@@ -88,6 +89,15 @@ describe('P0.2 dynamic model resolution & config defaults', () => {
     expect(unknown?.model.name).toBe('Gemini 2.5 Pro');
     expect(unknown?.warning).toContain('Deprecated Custom Alpha');
     expect(unknown?.warning).toContain('highest-ranked available model');
+  });
+
+  it('matches display names and API identifiers without false substring collisions', () => {
+    expect(matchesModelName('Gemini 4 Neon', 'gemini-4-neon')).toBe(true);
+    expect(matchesModelName('Gemini 4 Neon', 'models/gemini-4-neon')).toBe(true);
+    expect(matchesModelName('Gemini 4 Hydrogen', 'gemini-4-hydrogen')).toBe(true);
+    expect(matchesModelName('Gemini 2.5 Flash', 'Gemini 2.5 Flash-Lite')).toBe(false);
+    expect(matchesModelName('Gemini 4 Live', 'Gemini 4 Live Translate')).toBe(false);
+    expect(matchesModelName('Gemini 4 Neon', 'gemini-4-hydrogen')).toBe(false);
   });
 
   it('returns null when no models are discovered', () => {

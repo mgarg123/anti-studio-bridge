@@ -113,7 +113,7 @@ function prepareTaskWithRouting(
     contextMode: input.context_mode,
     sliceLargeFiles: input.slice_large_files,
     strictIncludedOnly: input.strict_included_only,
-    maxPullRounds: input.max_pull_rounds,
+    ...(input.max_pull_rounds !== undefined ? { maxPullRounds: input.max_pull_rounds } : {}),
     ...(input.focus_symbols ? { focusSymbols: input.focus_symbols } : {}),
     ...(input.title ? { title: input.title } : {}),
   });

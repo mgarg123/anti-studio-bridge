@@ -37,13 +37,64 @@ export async function executeConfigTool(
 
     case 'set_settings': {
       const raw = input as Record<string, unknown>;
-      const selectedModel = input.selectedModel ?? (raw.selected_model as string | null | undefined);
+      const misplacedKeys = [
+        'operation',
+        'id',
+        'name',
+        'description',
+        'instructions',
+        'preferredModel',
+        'preferred_model',
+        'use_cache',
+        'include_descriptions',
+      ].filter((key) => raw[key] !== undefined);
+      if (misplacedKeys.length > 0) {
+        throw new AntiStudioBridgeError(
+          'INVALID_INPUT',
+          `Unsupported parameter(s) for action "set_settings": ${misplacedKeys.join(', ')}.`,
+        );
+      }
+
+      const explicitSelectedModel =
+        input.selectedModel !== undefined
+          ? input.selectedModel
+          : raw.selected_model !== undefined
+            ? (raw.selected_model as string | null)
+            : undefined;
+      const aliasModel = input.model !== undefined ? input.model : undefined;
+      if (
+        explicitSelectedModel !== undefined &&
+        aliasModel !== undefined &&
+        explicitSelectedModel !== aliasModel
+      ) {
+        throw new AntiStudioBridgeError(
+          'INVALID_INPUT',
+          `Conflicting model parameters for set_settings: selectedModel="${explicitSelectedModel}" vs model="${aliasModel}".`,
+        );
+      }
+      const selectedModel = explicitSelectedModel !== undefined ? explicitSelectedModel : aliasModel;
       const thinkingLevel = input.thinkingLevel ?? (raw.thinking_level as string | null | undefined);
       const systemProfileId = input.systemProfileId ?? (raw.system_profile_id as string | undefined);
       const customSystemInstructions =
         input.customSystemInstructions ?? (raw.custom_system_instructions as string | null | undefined);
       const presetName = input.presetName ?? (raw.preset_name as string | undefined);
       const applyImmediately = input.applyImmediately ?? (raw.apply_immediately as boolean | undefined);
+
+      const hasAnySettingField =
+        selectedModel !== undefined ||
+        thinkingLevel !== undefined ||
+        systemProfileId !== undefined ||
+        customSystemInstructions !== undefined ||
+        presetName !== undefined ||
+        input.tools !== undefined ||
+        input.advanced !== undefined ||
+        applyImmediately !== undefined;
+      if (!hasAnySettingField) {
+        throw new AntiStudioBridgeError(
+          'INVALID_INPUT',
+          'set_settings requires at least one setting parameter (e.g. selectedModel / selected_model / model, thinkingLevel / thinking_level, systemProfileId, presetName, tools, advanced, or applyImmediately).',
+        );
+      }
 
       const parsed = SetSettingsInputSchema.safeParse({
         ...(selectedModel !== undefined ? { selectedModel } : {}),
@@ -126,15 +177,24 @@ export async function executeConfigTool(
     }
 
     case 'discover_settings': {
+      const raw = input as Record<string, unknown>;
+      const requestedModel =
+        input.model ??
+        input.selectedModel ??
+        (raw.selected_model as string | null | undefined) ??
+        undefined;
       const parsed = DiscoverSettingsInputSchema.safeParse({
-        ...(input.model !== undefined ? { model: input.model } : {}),
+        ...(requestedModel !== undefined && requestedModel !== null ? { model: requestedModel } : {}),
       });
       if (!parsed.success) {
         throw new AntiStudioBridgeError('INVALID_INPUT', parsed.error.issues.map((i) => i.message).join('; '));
       }
       const discovered = await ctx.browserClient.discoverRunSettings(parsed.data.model);
       ctx.settingsStore.saveDiscoveredSettings(discovered);
-      return discovered;
+      return {
+        ...discovered,
+        persistedSettings: ctx.settingsStore.getSettings(),
+      };
     }
 
     case 'manage_profiles': {
@@ -175,13 +235,20 @@ export async function executeConfigTool(
     }
 
     case 'manage_presets': {
+      const raw = input as Record<string, unknown>;
+      const preferredModel =
+        input.preferredModel ??
+        (raw.preferred_model as string | null | undefined) ??
+        input.model;
+      const thinkingLevel = input.thinkingLevel ?? (raw.thinking_level as string | null | undefined);
+      const systemProfileId = input.systemProfileId ?? (raw.system_profile_id as string | null | undefined);
       const parsed = ManagePresetsInputSchema.safeParse({
         action: input.operation ?? 'list',
         ...(input.name !== undefined ? { name: input.name } : {}),
         ...(input.description !== undefined ? { description: input.description } : {}),
-        ...(input.preferredModel !== undefined ? { preferredModel: input.preferredModel } : {}),
-        ...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
-        ...(input.systemProfileId !== undefined ? { systemProfileId: input.systemProfileId } : {}),
+        ...(preferredModel !== undefined ? { preferredModel } : {}),
+        ...(thinkingLevel !== undefined ? { thinkingLevel } : {}),
+        ...(systemProfileId !== undefined ? { systemProfileId } : {}),
         ...(input.tools !== undefined ? { tools: input.tools } : {}),
         ...(input.advanced !== undefined ? { advanced: input.advanced } : {}),
       });

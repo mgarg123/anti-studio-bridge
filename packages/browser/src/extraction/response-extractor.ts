@@ -248,23 +248,33 @@ export function createRateLimitedError(params: {
       ...(params.endpointUrl ? { endpointUrl: params.endpointUrl } : {}),
       ...(params.bannerText ? { bannerText: params.bannerText } : {}),
     },
-    remediation: `Wait ~${cooldownSeconds}s before retrying, or switch to an alternate model (e.g. auto:best-flash) via anti_studio_set_settings.`,
+    remediation: `Wait ~${cooldownSeconds}s before retrying, or switch to an alternate model (e.g. auto:best-flash) via anti_studio_config(action="set_settings", selected_model="auto:best-flash").`,
   });
 }
 
 export function classifyAiStudioBannerError(text: string): AntiStudioBridgeError | null {
-  const trimmed = text.trim();
-  if (!trimmed) {
+  const cleaned = text
+    .replace(/^(?:error|warning|info)\s*\n+/i, '')
+    .replace(/\n+\s*close\s*$/i, '')
+    .trim();
+  if (!cleaned) {
     return null;
   }
-  if (isRateLimitText(trimmed)) {
-    return createRateLimitedError({ source: 'dom_banner', bannerText: trimmed });
+  if (isRateLimitText(cleaned)) {
+    return createRateLimitedError({ source: 'dom_banner', bannerText: cleaned });
   }
-  if (detectFinishReasonText(trimmed) !== null) {
+  if (detectFinishReasonText(cleaned) !== null) {
     return null;
   }
-  if (/error|quota|rate limit|failed|blocked|something went wrong/i.test(trimmed)) {
-    return new AntiStudioBridgeError('EXTRACTION_FAILED', `AI Studio reported an error: ${trimmed}`);
+  if (/network error/i.test(cleaned)) {
+    return new AntiStudioBridgeError('EXTRACTION_FAILED', `AI Studio reported an error: ${cleaned}`, {
+      details: { bannerText: cleaned, retryable: true },
+      remediation:
+        'Transient AI Studio network error during generation. Retry the task, or reduce context_budget / thinking_level for very long turns.',
+    });
+  }
+  if (/error|quota|rate limit|failed|blocked|something went wrong/i.test(cleaned)) {
+    return new AntiStudioBridgeError('EXTRACTION_FAILED', `AI Studio reported an error: ${cleaned}`);
   }
   return null;
 }
@@ -374,8 +384,12 @@ export class ResponseExtractor {
         const extracted = await this.tryExtractLatestTurn(page, previousTurnCount);
         const hasAnswerText = Boolean(extracted && extracted.responseText.trim().length > 0);
         const hasThinking = Boolean(extracted?.thinkingText && extracted.thinkingText.trim().length > 0);
+        const rawTurnTextLen =
+          isGenerating && !hasAnswerText
+            ? await this.getLatestTurnRawTextLength(page, previousTurnCount)
+            : 0;
 
-        const progressSignature = `${extracted?.thinkingText?.length ?? 0}:${extracted?.responseText?.length ?? 0}`;
+        const progressSignature = `${extracted?.thinkingText?.length ?? 0}:${extracted?.responseText?.length ?? 0}:${rawTurnTextLen}`;
         if (progressSignature !== lastProgressSignature) {
           lastProgressSignature = progressSignature;
           lastActivityAt = Date.now();
@@ -429,12 +443,15 @@ export class ResponseExtractor {
                   bannerText: extracted.responseText,
                 });
               }
+              const isNetworkInline = /network error|connection\b/i.test(extracted.responseText);
               throw new AntiStudioBridgeError(
                 'EXTRACTION_FAILED',
                 `AI Studio returned an inline error instead of a model response: ${extracted.responseText}`,
                 {
-                  remediation:
-                    'Check your Google AI Studio account, project permissions, or selected model in the browser window.',
+                  ...(isNetworkInline ? { details: { retryable: true } } : {}),
+                  remediation: isNetworkInline
+                    ? 'Transient AI Studio network error during generation; automatic or manual retry recommended.'
+                    : 'Check your Google AI Studio account, project permissions, or selected model in the browser window.',
                 },
               );
             }
@@ -678,6 +695,19 @@ export class ResponseExtractor {
       }
     }
     return null;
+  }
+
+  private async getLatestTurnRawTextLength(
+    page: Page,
+    previousTurnCount: number,
+  ): Promise<number> {
+    const turnLocator = await this.resolveLatestTurnLocator(page, previousTurnCount);
+    if (!turnLocator) {
+      return 0;
+    }
+    return turnLocator
+      .evaluate((el) => (el.textContent ?? '').length)
+      .catch(() => 0);
   }
 
   private async hasVisibleThoughtBlock(
@@ -943,7 +973,7 @@ export function parseTokenBadgeText(text: string): number | null {
 
 function isInlineErrorTurn(responseText: string): boolean {
   const normalized = responseText.trim();
-  return /^error\s*\n\s*(?:Permission denied|You do not have permission|Quota exceeded|Rate limit|Too many requests|Resource has been exhausted|Something went wrong|Failed to)/i.test(
+  return /^error\s*\n\s*(?:Permission denied|You do not have permission|Quota exceeded|Rate limit|Too many requests|Resource has been exhausted|Network error|Something went wrong|Failed to)/i.test(
     normalized,
   );
 }

@@ -64,6 +64,7 @@ export interface ExecutePromptRequest {
   advanced?: AdvancedRunSettings;
   timeoutMs?: number;
   newChat?: boolean;
+  forceReload?: boolean;
   targetChatUrl?: string | null;
   threadKey?: string | null;
   signal?: AbortSignal;
@@ -466,6 +467,7 @@ export class AiStudioClient implements AiStudioBrowserClient {
           request.newChat ?? true,
           request.targetChatUrl,
           request.threadKey,
+          request.forceReload ?? false,
         );
         const result = await this.executeOnPage(
           page,
@@ -819,11 +821,12 @@ export class AiStudioClient implements AiStudioBrowserClient {
     forceNewChat: boolean,
     targetChatUrl?: string | null,
     threadKey?: string | null,
+    forceReload = false,
   ): Promise<Page> {
     this.suppressIdleClose = false;
     try {
       let page: Page | null = null;
-      if (forceNewChat && !targetChatUrl) {
+      if (forceNewChat && !targetChatUrl && !forceReload) {
         page = this.takeWarmStandbyPage();
         if (page && threadKey) {
           const claimed = page;
@@ -846,10 +849,10 @@ export class AiStudioClient implements AiStudioBrowserClient {
           ? await this.session.getPageForThread(threadKey)
           : await this.session.getPage();
       }
-      if (forceNewChat) {
+      if (forceNewChat || forceReload) {
         this.tabSettingsCache.delete(page);
       }
-      await this.navigator.ensurePlayground(page, forceNewChat, targetChatUrl);
+      await this.navigator.ensurePlayground(page, forceNewChat, targetChatUrl, forceReload);
       return page;
     } catch (err) {
       if (isRecoverableBrowserCrash(err)) {
@@ -859,7 +862,7 @@ export class AiStudioClient implements AiStudioBrowserClient {
         const page = threadKey
           ? await this.session.getPageForThread(threadKey)
           : await this.session.getPage();
-        await this.navigator.ensurePlayground(page, forceNewChat, targetChatUrl);
+        await this.navigator.ensurePlayground(page, forceNewChat, targetChatUrl, forceReload);
         return page;
       }
       throw err;

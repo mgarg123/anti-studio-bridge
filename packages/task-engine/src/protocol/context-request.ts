@@ -8,7 +8,7 @@ export interface PullProtocolLimits {
   maxRequestsPerRound?: number;
   maxLinesPerRange?: number;
   maxRoundTokens?: number;
-  maxTotalPullTokens?: number;
+  maxTotalPullTokens?: number | null;
   defaultSearchMaxResults?: number;
   maxSearchResults?: number;
   defaultTreeMaxEntries?: number;
@@ -52,23 +52,34 @@ const PATCH_JSON_RE = /```json\s*\r?\n[\s\S]*?"files"\s*:\s*\[[\s\S]*?"(?:edits|
 const MAX_OUTSIDE_PROSE_CHARS = 1200;
 
 export function buildPullProtocolPreamble(
-  maxPullRounds: number,
+  maxPullRounds: number | null,
   limits?: PullProtocolLimits,
 ): string {
   const maxRequests = limits?.maxRequestsPerRound ?? PULL_PROTOCOL_LIMITS.maxRequestsPerRound;
   const maxLines = limits?.maxLinesPerRange ?? PULL_PROTOCOL_LIMITS.maxLinesPerRange;
   const maxRoundTokens = limits?.maxRoundTokens ?? PULL_PROTOCOL_LIMITS.maxRoundTokens;
-  const maxTotalTokens = limits?.maxTotalPullTokens ?? PULL_PROTOCOL_LIMITS.maxTotalPullTokens;
+  const maxTotalTokens =
+    limits && 'maxTotalPullTokens' in limits
+      ? limits.maxTotalPullTokens
+      : PULL_PROTOCOL_LIMITS.maxTotalPullTokens;
   const defaultSearchResults = limits?.defaultSearchMaxResults ?? PULL_PROTOCOL_LIMITS.defaultSearchMaxResults;
   const maxSearchResults = limits?.maxSearchResults ?? PULL_PROTOCOL_LIMITS.maxSearchResults;
   const defaultTreeMaxEntries = limits?.defaultTreeMaxEntries ?? PULL_PROTOCOL_LIMITS.defaultTreeMaxEntries;
   const maxTreeEntries = limits?.maxTreeEntries ?? PULL_PROTOCOL_LIMITS.maxTreeEntries;
   const defaultGitLogLimit = limits?.defaultGitLogLimit ?? PULL_PROTOCOL_LIMITS.defaultGitLogLimit;
   const maxGitLogLimit = limits?.maxGitLogLimit ?? PULL_PROTOCOL_LIMITS.maxGitLogLimit;
+  const roundsSummary =
+    maxPullRounds === null
+      ? 'unlimited rounds available — stop as soon as you have sufficient context'
+      : `up to ${maxPullRounds} round(s) available`;
+  const totalBudgetSummary =
+    maxTotalTokens === null || maxTotalTokens === undefined
+      ? 'unlimited across rounds'
+      : `~${maxTotalTokens} est. tokens total across all rounds`;
 
   return [
     '## On-Demand Context Pull Protocol',
-    `If the provided repository context is sufficient, answer directly. Only if critical implementation details are missing (never guess or generate edits against a \`[SKELETON]\` or omitted line range), respond ONLY with a single fenced \`anti-studio-context-request\` JSON block batching all needed lookups (up to ${maxPullRounds} round(s) available):`,
+    `If the provided repository context is sufficient, answer directly. Only if critical implementation details are missing (never guess or generate edits against a \`[SKELETON]\` or omitted line range), respond ONLY with a single fenced \`anti-studio-context-request\` JSON block batching all needed lookups (${roundsSummary}):`,
     '',
     'Hard schema & budget limits:',
     `- Max requests per round: ${maxRequests} (overflow items beyond ${maxRequests} are dropped and reported in the delivery header)`,
@@ -78,7 +89,7 @@ export function buildPullProtocolPreamble(
     '- `references`: `symbol` required; optional `path`',
     `- \`tree\`: optional \`glob\`; optional \`maxEntries\` 1-${maxTreeEntries} (default ${defaultTreeMaxEntries}) — fast file discovery with line counts`,
     `- \`git\`: \`mode\` is \`"status"\` | \`"diff"\` | \`"log"\`; optional repo-relative \`path\`; optional \`limit\` 1-${maxGitLogLimit} for \`"log"\` (default ${defaultGitLogLimit})`,
-    `- Token budget: ~${maxRoundTokens} est. tokens per round (~${maxTotalTokens} est. tokens total across all rounds)`,
+    `- Token budget: ~${maxRoundTokens} est. tokens per round (${totalBudgetSummary})`,
     '',
     '```anti-studio-context-request',
     '{',
@@ -214,14 +225,16 @@ function tryClampOversizedPullRequest(parsedJson: unknown): ParsedPullRequestRes
 
 export function formatPullResponsePrompt(params: {
   round: number;
-  maxRounds: number;
+  maxRounds: number | null;
   reason: string;
   batch: ResolveContextBatchResult;
   isFinalRound: boolean;
   clamped?: PullRequestClampingInfo;
 }): string {
+  const roundLabel =
+    params.maxRounds === null ? `Pull Round ${params.round}` : `Pull Round ${params.round}/${params.maxRounds}`;
   const sections: string[] = [
-    `# Delivered Context (Pull Round ${params.round}/${params.maxRounds})`,
+    `# Delivered Context (${roundLabel})`,
     `Fulfilled ${params.batch.fulfilledCount} item(s), deduplicated ${params.batch.deduplicatedCount}, denied ${params.batch.deniedCount} (~${params.batch.totalEstimatedTokens} est. tokens).`,
   ];
 

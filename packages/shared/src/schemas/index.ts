@@ -179,9 +179,11 @@ export const PrepareTaskInputSchema = z.object({
     .number()
     .int()
     .min(0)
-    .max(4)
-    .default(2)
-    .describe('Maximum autonomous context pull rounds AI Studio may perform before finalizing (0 disables).'),
+    .nullable()
+    .optional()
+    .describe(
+      'Maximum autonomous context pull rounds AI Studio may perform before finalizing (0 disables; null or omitted = unlimited / defaults.json defaultMaxPullRounds).',
+    ),
   focus_symbols: z
     .array(z.string().min(1).max(200))
     .max(30)
@@ -211,9 +213,9 @@ export const SubmitTaskInputSchema = z.object({
     .number()
     .int()
     .min(0)
-    .max(4)
+    .nullable()
     .optional()
-    .describe('Override maximum autonomous context pull rounds for this submission (0 disables).'),
+    .describe('Override maximum autonomous context pull rounds for this submission (0 disables; null = unlimited).'),
 });
 
 export const TaskIdInputSchema = z.object({
@@ -252,6 +254,9 @@ export const DefaultsConfigSchema = z.object({
   generationTimeoutMs: z.number().int().positive(),
   defaultContextBudgetTokens: z.number().int().positive(),
   contextUploadThresholdTokens: z.number().int().min(0).optional().default(35_000),
+  defaultMaxPullRounds: z.number().int().min(0).nullable().optional().default(null),
+  maxTotalPullTokens: z.number().int().positive().nullable().optional().default(null),
+  maxTransientRetries: z.number().int().min(0).max(5).optional().default(2),
   selectedModel: z.string().nullable(),
   selectedPreset: z.string().nullable(),
   selectedSystemProfileId: z.string().nullable(),
@@ -494,8 +499,11 @@ export const ConfigToolInputSchema = z.object({
     .string()
     .min(1)
     .max(200)
+    .nullable()
     .optional()
-    .describe('For discover_settings: optional model to select before inspecting Run Settings.'),
+    .describe(
+      'For set_settings (alias for selectedModel) or discover_settings (optional model to select before inspecting Run Settings).',
+    ),
   operation: z
     .enum(['list', 'create', 'update', 'save', 'apply', 'delete'])
     .optional()
@@ -518,6 +526,13 @@ export const ConfigToolInputSchema = z.object({
     .nullable()
     .optional()
     .describe('Preferred model for manage_presets save.'),
+  preferred_model: z
+    .string()
+    .min(1)
+    .max(200)
+    .nullable()
+    .optional()
+    .describe('Snake-case alias for preferredModel in manage_presets save.'),
 });
 export type ConfigToolInput = z.infer<typeof ConfigToolInputSchema>;
 

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { AntiStudioPaths, GenerationResult } from '@anti-studio-bridge/shared';
+import { AntiStudioBridgeError, type AntiStudioPaths, type GenerationResult } from '@anti-studio-bridge/shared';
 import {
   type PromptExecutionRequest,
   type PromptExecutorClient,
@@ -264,5 +264,163 @@ describe('TaskOrchestrator & ContextResolver Phase 3', () => {
     expect(callCount).toBe(1);
     expect(out.pullRounds).toBe(0);
     expect(out.task.status).toBe('COMPLETED');
+  });
+
+  it('supports unlimited context pull rounds (exceeding legacy 4/10 caps) and stops on consecutive invalid pull blocks', async () => {
+    const h = createTempHarness(path.resolve(process.cwd()));
+    cleanups.push(() => {
+      h.taskStore.close();
+      fs.rmSync(h.tmpDir, { recursive: true, force: true });
+    });
+
+    for (let i = 0; i < 7; i++) {
+      fs.writeFileSync(path.join(h.sampleRepo, 'src', `hop_${i}.ts`), `export const hop${i} = ${i};\n`);
+    }
+
+    const prepared = h.taskManager.prepareTask({
+      taskDescription: 'Traverse 6 files sequentially',
+      taskType: 'architecture_review',
+      repositoryRoot: h.sampleRepo,
+      includedFiles: ['src/hop_0.ts'],
+      strictIncludedOnly: true,
+    });
+    h.taskManager.beginSubmission(prepared.task.id);
+
+    let turn = 0;
+    const mockClient: PromptExecutorClient = {
+      async executePrompt(req, onStarted, onPhase) {
+        onStarted?.('Gemini 4 Neon');
+        onPhase?.('GENERATING', 'Gemini 4 Neon');
+        turn += 1;
+        if (turn <= 6) {
+          return makeResult(
+            req.taskId,
+            [
+              '```anti-studio-context-request',
+              JSON.stringify({
+                reason: `Need hop_${turn}`,
+                requests: [{ kind: 'file', path: `src/hop_${turn}.ts`, mode: 'full' }],
+              }),
+              '```',
+            ].join('\n'),
+          );
+        }
+        return makeResult(req.taskId, 'Final architecture report after 6 pull rounds.');
+      },
+    };
+
+    const unlimitedOut = await h.orchestrator.executeTask({
+      taskId: prepared.task.id,
+      browserClient: mockClient,
+      maxPullRounds: null,
+    });
+    expect(unlimitedOut.pullRounds).toBe(6);
+    expect(unlimitedOut.result.responseText).toBe('Final architecture report after 6 pull rounds.');
+
+    // Consecutive invalid pull blocks trigger circuit breaker instead of looping indefinitely
+    const preparedInvalid = h.taskManager.prepareTask({
+      taskDescription: 'Invalid pull circuit breaker',
+      taskType: 'debugging',
+      repositoryRoot: h.sampleRepo,
+      includedFiles: ['src/hop_0.ts'],
+      strictIncludedOnly: true,
+    });
+    h.taskManager.beginSubmission(preparedInvalid.task.id);
+
+    let invalidCalls = 0;
+    const invalidClient: PromptExecutorClient = {
+      async executePrompt(req, onStarted, onPhase) {
+        onStarted?.('Gemini 4 Neon');
+        onPhase?.('GENERATING', 'Gemini 4 Neon');
+        invalidCalls += 1;
+        // Even if the model keeps emitting malformed JSON after FINAL_CONTEXT_ROUND, orchestrator stops cleanly
+        return makeResult(req.taskId, '```anti-studio-context-request\n{bad json\n```');
+      },
+    };
+
+    const invalidOut = await h.orchestrator.executeTask({
+      taskId: preparedInvalid.task.id,
+      browserClient: invalidClient,
+      maxPullRounds: null,
+    });
+    expect(invalidCalls).toBe(3); // round 0 + 2 invalid corrections (2nd marks FINAL_CONTEXT_ROUND and breaks after next turn)
+    expect(invalidOut.pullRounds).toBe(2);
+  });
+
+  it('retries transient AI Studio network errors automatically with forceReload and never retries RATE_LIMITED', async () => {
+    const h = createTempHarness(path.resolve(process.cwd()));
+    cleanups.push(() => {
+      h.taskStore.close();
+      fs.rmSync(h.tmpDir, { recursive: true, force: true });
+    });
+    fs.writeFileSync(path.join(h.sampleRepo, 'src', 'net.ts'), 'export const net = 1;\n');
+
+    const prepared = h.taskManager.prepareTask({
+      taskDescription: 'Analyze net.ts',
+      taskType: 'code_review',
+      repositoryRoot: h.sampleRepo,
+      includedFiles: ['src/net.ts'],
+      strictIncludedOnly: true,
+    });
+    h.taskManager.beginSubmission(prepared.task.id);
+
+    const seenForceReload: Array<boolean | undefined> = [];
+    let attempt = 0;
+    const flakyClient: PromptExecutorClient = {
+      async executePrompt(req, onStarted, onPhase) {
+        attempt += 1;
+        seenForceReload.push(req.forceReload);
+        onStarted?.('Gemini 4 Neon');
+        onPhase?.('THINKING', 'Gemini 4 Neon');
+        if (attempt === 1) {
+          throw new AntiStudioBridgeError(
+            'EXTRACTION_FAILED',
+            'AI Studio reported an error: Network error, try again.',
+            { details: { retryable: true } },
+          );
+        }
+        onPhase?.('GENERATING', 'Gemini 4 Neon');
+        return makeResult(req.taskId, 'Recovered analysis result.');
+      },
+    };
+
+    const recovered = await h.orchestrator.executeTask({
+      taskId: prepared.task.id,
+      browserClient: flakyClient,
+      maxTransientRetries: 2,
+      transientRetryBaseDelayMs: 5,
+    });
+    expect(attempt).toBe(2);
+    expect(seenForceReload).toEqual([undefined, true]);
+    expect(recovered.result.responseText).toBe('Recovered analysis result.');
+    expect(recovered.result.appliedSettings.warnings.some((w) => w.includes('Recovered from transient AI Studio network error after 1 retry'))).toBe(true);
+
+    // Non-retryable RATE_LIMITED error must fail immediately without retry
+    const preparedRateLimited = h.taskManager.prepareTask({
+      taskDescription: 'Rate limit check',
+      taskType: 'general_question',
+      repositoryRoot: h.sampleRepo,
+      includedFiles: ['src/net.ts'],
+      strictIncludedOnly: true,
+    });
+    h.taskManager.beginSubmission(preparedRateLimited.task.id);
+
+    let rateLimitAttempts = 0;
+    const rateLimitedClient: PromptExecutorClient = {
+      async executePrompt() {
+        rateLimitAttempts += 1;
+        throw new AntiStudioBridgeError('RATE_LIMITED', 'HTTP 429 Too Many Requests');
+      },
+    };
+
+    await expect(
+      h.orchestrator.executeTask({
+        taskId: preparedRateLimited.task.id,
+        browserClient: rateLimitedClient,
+        maxTransientRetries: 2,
+        transientRetryBaseDelayMs: 5,
+      }),
+    ).rejects.toMatchObject({ code: 'RATE_LIMITED' });
+    expect(rateLimitAttempts).toBe(1);
   });
 });

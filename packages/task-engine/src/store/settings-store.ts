@@ -31,6 +31,9 @@ export interface DefaultsConfig {
   generationTimeoutMs: number;
   defaultContextBudgetTokens: number;
   contextUploadThresholdTokens?: number;
+  defaultMaxPullRounds?: number | null;
+  maxTotalPullTokens?: number | null;
+  maxTransientRetries?: number;
   selectedModel: string | null;
   selectedPreset: string | null;
   selectedSystemProfileId: string | null;
@@ -65,6 +68,9 @@ export class SettingsStore {
         generationTimeoutMs: 300_000,
         defaultContextBudgetTokens: 64_000,
         contextUploadThresholdTokens: 35_000,
+        defaultMaxPullRounds: null,
+        maxTotalPullTokens: null,
+        maxTransientRetries: 2,
         selectedModel: 'auto:best-pro',
         selectedPreset: 'Best Quality',
         selectedSystemProfileId: 'senior-software-engineer',
@@ -153,6 +159,29 @@ export class SettingsStore {
         tools: { ...preset.tools, ...(patch.tools ?? {}) },
         advanced: { ...(preset.advanced ?? {}), ...(patch.advanced ?? {}) },
       };
+    } else if (
+      patch.presetName === undefined &&
+      next.presetName &&
+      next.presetName !== 'Custom' &&
+      (patch.thinkingLevel !== undefined || patch.tools !== undefined || patch.advanced !== undefined)
+    ) {
+      const activePreset = this.listPresets().find((p) => p.name === next.presetName);
+      if (activePreset) {
+        const thinkingDiverged =
+          patch.thinkingLevel !== undefined && next.thinkingLevel !== activePreset.thinkingLevel;
+        const toolsDiverged =
+          patch.tools !== undefined &&
+          Object.entries(next.tools).some(
+            ([k, v]) =>
+              v !== undefined &&
+              Boolean(v) !== Boolean(activePreset.tools[k as keyof typeof activePreset.tools]),
+          );
+        const advancedDiverged =
+          patch.advanced !== undefined && Object.keys(patch.advanced).length > 0;
+        if (thinkingDiverged || toolsDiverged || advancedDiverged) {
+          next = { ...next, presetName: 'Custom' };
+        }
+      }
     }
 
     if (next.systemProfileId) {
@@ -361,7 +390,7 @@ export class SettingsStore {
     const payload = {
       lastDiscoveredAt: new Date().toISOString(),
       discoveredModels: models,
-      notes: 'Populated dynamically from the visible Google AI Studio interface via anti_studio_list_models.',
+      notes: 'Populated dynamically from the visible Google AI Studio interface via anti_studio_config(action="list_models").',
     };
     fs.writeFileSync(modelsPath, JSON.stringify(payload, null, 2), 'utf8');
   }

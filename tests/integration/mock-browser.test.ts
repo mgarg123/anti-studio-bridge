@@ -286,4 +286,103 @@ describe('browser automation against mock AI Studio fixture', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   }, 30_000);
+
+  it('handles Run Settings Close panel, identifier-to-label matching, and ms-model-carousel-row switching cleanly', async () => {
+    const browser = await chromium.launch({
+      headless: true,
+      ...(executablePath ? { executablePath } : {}),
+    });
+    try {
+      const page = await browser.newPage();
+      await page.setContent(`
+        <style>.hidden { display: none !important; }</style>
+        <ms-model-selector>
+          <button id="trigger" aria-label="Select model">Gemini 4 Neon</button>
+        </ms-model-selector>
+        <ms-run-settings>
+          <button id="run-settings-close" aria-label="Close panel">close</button>
+        </ms-run-settings>
+        <ms-model-selector-modal id="picker" class="hidden">
+          <button id="picker-close" aria-label="Close panel">close</button>
+          <ms-model-carousel-row>
+            <button id="model-carousel-row-models/gemini-4-neon">
+              <div>Gemini 4 Neon</div>
+              <div>gemini-4-neon</div>
+            </button>
+          </ms-model-carousel-row>
+          <ms-model-carousel-row>
+            <button id="model-carousel-row-models/gemini-4-hydrogen">
+              <div>Gemini 4 Hydrogen</div>
+              <div>gemini-4-hydrogen</div>
+            </button>
+          </ms-model-carousel-row>
+        </ms-model-selector-modal>
+        <script>
+          const trigger = document.getElementById('trigger');
+          const picker = document.getElementById('picker');
+          trigger.addEventListener('click', () => picker.classList.toggle('hidden'));
+          document.getElementById('picker-close').addEventListener('click', () => picker.classList.add('hidden'));
+          document.getElementById('model-carousel-row-models/gemini-4-neon').addEventListener('click', () => {
+            trigger.textContent = 'Gemini 4 Neon';
+            picker.classList.add('hidden');
+          });
+          document.getElementById('model-carousel-row-models/gemini-4-hydrogen').addEventListener('click', () => {
+            trigger.textContent = 'Gemini 4 Hydrogen';
+            picker.classList.add('hidden');
+          });
+        </script>
+      `);
+
+      const modelManager = new AiStudioModelManager();
+
+      // 1. Selecting "gemini-4-neon" when "Gemini 4 Neon" is already active short-circuits without opening modal
+      const sameOutcome = await modelManager.selectModelWithDetails(page, 'gemini-4-neon');
+      expect(sameOutcome.selectedModel).toBe('Gemini 4 Neon');
+      expect(await page.locator('#picker').isVisible()).toBe(false);
+
+      // 2. Selecting "gemini-4-hydrogen" ignores Run Settings' Close panel button, opens modal, clicks carousel row, and verifies
+      const switchOutcome = await modelManager.selectModelWithDetails(page, 'gemini-4-hydrogen');
+      expect(switchOutcome.selectedModel).toBe('Gemini 4 Hydrogen');
+      expect(await modelManager.getSelectedModel(page)).toBe('Gemini 4 Hydrogen');
+      expect(await page.locator('#run-settings-close').isVisible()).toBe(true);
+    } finally {
+      await browser.close();
+    }
+  }, 20_000);
+
+  it('treats new_chat pages with visible error snackbars or leftover prompt text as dirty in isCleanNewChatPage', async () => {
+    const navigator = new AiStudioNavigator();
+    const browser = await chromium.launch({
+      headless: true,
+      ...(executablePath ? { executablePath } : {}),
+    });
+    try {
+      const page = await browser.newPage();
+      await page.route('https://aistudio.google.com/prompts/new_chat', async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: 'text/html',
+          body: `
+            <textarea aria-label="Enter a prompt"></textarea>
+            <div class="mat-mdc-snack-bar-container" style="display:none">Network error, try again.</div>
+          `,
+        });
+      });
+      await page.goto('https://aistudio.google.com/prompts/new_chat');
+      expect(await navigator.isCleanNewChatPage(page)).toBe(true);
+
+      // Leftover prompt text marks page dirty
+      await page.locator('textarea').fill('stale prompt');
+      expect(await navigator.isCleanNewChatPage(page)).toBe(false);
+
+      // Visible snackbar marks page dirty even if textarea is empty
+      await page.locator('textarea').fill('');
+      await page.locator('.mat-mdc-snack-bar-container').evaluate((el) => {
+        (el as HTMLElement).style.display = 'block';
+      });
+      expect(await navigator.isCleanNewChatPage(page)).toBe(false);
+    } finally {
+      await browser.close();
+    }
+  }, 20_000);
 });

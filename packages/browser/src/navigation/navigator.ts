@@ -52,6 +52,28 @@ export function isNewChatAiStudioUrl(url: string | null | undefined): boolean {
   }
 }
 
+function isAiStudioOrigin(url: string | null | undefined): boolean {
+  if (!url) {
+    return false;
+  }
+  try {
+    return new URL(url).origin === 'https://aistudio.google.com';
+  } catch {
+    return false;
+  }
+}
+
+function safeUrlPathname(url: string | null | undefined): string | null {
+  if (!url) {
+    return null;
+  }
+  try {
+    return new URL(url).pathname;
+  } catch {
+    return null;
+  }
+}
+
 export class AiStudioNavigator {
   constructor(private readonly playgroundUrl: string = AI_STUDIO_PLAYGROUND_URL) {}
 
@@ -59,12 +81,13 @@ export class AiStudioNavigator {
     page: Page,
     forceNewChat = false,
     targetChatUrl?: string | null,
+    forceReload = false,
   ): Promise<NavigationStatus> {
     const currentUrl = page.url();
-    const onAiStudio = currentUrl.startsWith('https://aistudio.google.com');
+    const onAiStudio = isAiStudioOrigin(currentUrl);
 
     if (forceNewChat) {
-      const cleanNewChat = await this.isCleanNewChatPage(page);
+      const cleanNewChat = forceReload ? false : await this.isCleanNewChatPage(page);
       if (cleanNewChat) {
         logger.debug({ url: currentUrl }, 'Reusing clean pre-warmed AI Studio new_chat tab');
       } else {
@@ -74,7 +97,8 @@ export class AiStudioNavigator {
       }
     } else if (isResumableAiStudioChatUrl(targetChatUrl)) {
       const targetPath = new URL(targetChatUrl).pathname;
-      const alreadyOnTarget = onAiStudio && currentUrl.includes(targetPath);
+      const currentPath = safeUrlPathname(currentUrl);
+      const alreadyOnTarget = !forceReload && onAiStudio && currentPath === targetPath;
       if (!alreadyOnTarget) {
         logger.info({ url: targetChatUrl }, 'Resuming existing Google AI Studio chat thread');
         await page.goto(targetChatUrl, { waitUntil: 'domcontentloaded' });
@@ -85,9 +109,27 @@ export class AiStudioNavigator {
       await page.goto(this.playgroundUrl, { waitUntil: 'domcontentloaded' });
       // Wait briefly for SPA hydration or auth redirect
       await page.waitForTimeout(1500);
+    } else if (forceReload) {
+      logger.info({ url: currentUrl }, 'Reloading active AI Studio tab');
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.waitForTimeout(1500);
     }
 
     const status = await this.inspectState(page);
+    this.assertAuthAndChallenge(status);
+
+    if (status.pageState !== 'playground_ready') {
+      // Give SPA a bit more time to render the prompt editor
+      await this.waitForPlaygroundReady(page, 12_000);
+      const settled = await this.inspectState(page);
+      this.assertAuthAndChallenge(settled);
+      return settled;
+    }
+
+    return status;
+  }
+
+  private assertAuthAndChallenge(status: NavigationStatus): void {
     if (status.authState === 'login_required') {
       throw new AntiStudioBridgeError(
         'AUTH_REQUIRED',
@@ -111,14 +153,6 @@ export class AiStudioNavigator {
         },
       );
     }
-
-    if (status.pageState !== 'playground_ready') {
-      // Give SPA a bit more time to render the prompt editor
-      await this.waitForPlaygroundReady(page, 12_000);
-      return this.inspectState(page);
-    }
-
-    return status;
   }
 
   /**
@@ -137,7 +171,38 @@ export class AiStudioNavigator {
     if (!promptInput) {
       return false;
     }
-    for (const selector of AI_STUDIO_SELECTORS.modelTurnCandidates) {
+    const existingInput = await promptInput
+      .evaluate((el) => {
+        if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
+          return el.value;
+        }
+        return el.textContent ?? '';
+      })
+      .catch(() => '');
+    if (existingInput.trim().length > 0) {
+      return false;
+    }
+    const visibleBanner = await findFirstVisibleLocator(
+      page,
+      ['[role="alert"]', '.error-banner', 'ms-error-banner', '.mat-mdc-snack-bar-container'],
+      150,
+    );
+    if (visibleBanner) {
+      return false;
+    }
+    const activeStop = await findFirstVisibleLocator(
+      page,
+      AI_STUDIO_SELECTORS.stopButtonCandidates,
+      150,
+    );
+    if (activeStop) {
+      return false;
+    }
+    for (const selector of [
+      ...AI_STUDIO_SELECTORS.modelTurnCandidates,
+      '[data-turn-role="user"]',
+      'ms-prompt-media-preview',
+    ]) {
       const count = await page.locator(selector).count().catch(() => 0);
       if (count > 0) {
         return false;

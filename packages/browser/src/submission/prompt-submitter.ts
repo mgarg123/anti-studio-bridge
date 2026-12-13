@@ -315,12 +315,15 @@ export class PromptSubmitter {
       }
 
       const errorLocator = page
-        .locator('[role="alert"], .error-banner, ms-error-banner')
+        .locator('[role="alert"], .error-banner, ms-error-banner, .mat-mdc-snack-bar-container')
         .first();
       if (await errorLocator.isVisible().catch(() => false)) {
         const errText = (await errorLocator.innerText().catch(() => '')).trim();
         if (errText && /error|quota|rate limit|failed|blocked|something went wrong/i.test(errText)) {
-          throw new AntiStudioBridgeError('SUBMISSION_FAILED', `AI Studio reported an error: ${errText}`);
+          const isNetwork = /network error/i.test(errText);
+          throw new AntiStudioBridgeError('SUBMISSION_FAILED', `AI Studio reported an error: ${errText}`, {
+            ...(isNetwork ? { details: { retryable: true } } : {}),
+          });
         }
       }
 

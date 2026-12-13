@@ -123,10 +123,20 @@ function createMockBrowserClient(responseText: string): AiStudioBrowserClient {
 }
 
 function createRuntime(responseText: string): AiStudioRuntimeContext {
-  const dataDir = makeTempDir('asb-consolidate-data-');
+  const rootDir = makeTempDir('asb-consolidate-data-');
+  const dataDir = path.join(rootDir, 'data');
+  const configDir = path.join(rootDir, 'config');
   const basePaths = resolveAntiStudioPaths(process.cwd());
+  fs.mkdirSync(configDir, { recursive: true });
+  for (const fileName of ['defaults.json', 'profiles.json', 'exclusions.json']) {
+    const srcFile = path.join(basePaths.configDir, fileName);
+    if (fs.existsSync(srcFile)) {
+      fs.copyFileSync(srcFile, path.join(configDir, fileName));
+    }
+  }
   const paths = {
     ...basePaths,
+    configDir,
     dataDir,
     databasePath: path.join(dataDir, 'anti-studio-bridge.db'),
     tasksDir: path.join(dataDir, 'tasks'),
@@ -202,9 +212,74 @@ describe('MCP Tool Consolidation', () => {
     const updated = (await executeConfigTool(
       ctx,
       ConfigToolInputSchema.parse({ action: 'set_settings', thinkingLevel: 'Medium' }),
-    )) as { updated: boolean; settings: { thinkingLevel: string } };
+    )) as { updated: boolean; settings: { thinkingLevel: string; presetName: string | null } };
     expect(updated.updated).toBe(true);
     expect(updated.settings.thinkingLevel).toBe('Medium');
+    expect(updated.settings.presetName).toBe('Custom');
+
+    // Regression: set_settings accepts `model` alias (like LLM callers pass) and rejects no-op / conflicting calls
+    const aliasedModel = (await executeConfigTool(
+      ctx,
+      ConfigToolInputSchema.parse({
+        action: 'set_settings',
+        model: 'gemini-4-neon',
+        thinking_level: 'High',
+      }),
+    )) as { updated: boolean; settings: { selectedModel: string; thinkingLevel: string } };
+    expect(aliasedModel.updated).toBe(true);
+    expect(aliasedModel.settings.selectedModel).toBe('gemini-4-neon');
+    expect(aliasedModel.settings.thinkingLevel).toBe('High');
+
+    await expect(
+      executeConfigTool(ctx, ConfigToolInputSchema.parse({ action: 'set_settings' })),
+    ).rejects.toThrow(/requires at least one setting parameter/i);
+
+    await expect(
+      executeConfigTool(
+        ctx,
+        ConfigToolInputSchema.parse({
+          action: 'set_settings',
+          selected_model: 'gemini-4-hydrogen',
+          model: 'gemini-4-neon',
+        }),
+      ),
+    ).rejects.toThrow(/Conflicting model parameters/i);
+
+    await expect(
+      executeConfigTool(
+        ctx,
+        ConfigToolInputSchema.parse({
+          action: 'set_settings',
+          use_cache: true,
+        }),
+      ),
+    ).rejects.toThrow(/Unsupported parameter/i);
+
+    const discovered = (await executeConfigTool(
+      ctx,
+      ConfigToolInputSchema.parse({ action: 'discover_settings' }),
+    )) as { selectedModel: string; persistedSettings: { selectedModel: string } };
+    expect(discovered.selectedModel).toBe('Gemini 2.5 Pro');
+    expect(discovered.persistedSettings.selectedModel).toBe('gemini-4-neon');
+
+    const savedPreset = (await executeConfigTool(
+      ctx,
+      ConfigToolInputSchema.parse({
+        action: 'manage_presets',
+        operation: 'save',
+        name: 'Neon High',
+        preferred_model: 'gemini-4-neon',
+        thinking_level: 'High',
+      }),
+    )) as { saved: { preferredModel: string | null; thinkingLevel: string | null } };
+    expect(savedPreset.saved.preferredModel).toBe('gemini-4-neon');
+    expect(savedPreset.saved.thinkingLevel).toBe('High');
+
+    // Flexible pull rounds schema: accepts >4, null (unlimited), 0 (disabled), or omitted
+    expect(DelegateTaskInputSchema.parse({ max_pull_rounds: 25 }).max_pull_rounds).toBe(25);
+    expect(DelegateTaskInputSchema.parse({ max_pull_rounds: null }).max_pull_rounds).toBeNull();
+    expect(DelegateTaskInputSchema.parse({ max_pull_rounds: 0 }).max_pull_rounds).toBe(0);
+    expect(DelegateTaskInputSchema.parse({}).max_pull_rounds).toBeUndefined();
 
     const models = (await executeConfigTool(
       ctx,

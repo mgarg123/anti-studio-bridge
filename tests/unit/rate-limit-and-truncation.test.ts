@@ -86,6 +86,11 @@ describe('P0.3 Rate-limit detection & truncation auto-continue stitching', () =>
     const genericErr = classifyAiStudioBannerError('Something went wrong while loading prompt');
     expect(genericErr?.code).toBe('EXTRACTION_FAILED');
 
+    const networkErr = classifyAiStudioBannerError('error\nNetwork error, try again.\nclose');
+    expect(networkErr?.code).toBe('EXTRACTION_FAILED');
+    expect(networkErr?.message).toBe('AI Studio reported an error: Network error, try again.');
+    expect(networkErr?.details?.['retryable']).toBe(true);
+
     // Safety/recitation/max-token finish banners should not be misclassified as fatal generic errors
     expect(classifyAiStudioBannerError('Response was blocked due to safety filters')).toBeNull();
     expect(detectFinishReasonText('Response was blocked due to safety filters')).toBe('SAFETY');

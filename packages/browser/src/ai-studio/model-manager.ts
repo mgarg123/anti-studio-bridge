@@ -82,12 +82,7 @@ export class AiStudioModelManager {
       );
     }
 
-    const closeBtnVisible = await findFirstVisibleLocator(
-      page,
-      AI_STUDIO_SELECTORS.modelSelectorCloseCandidates,
-      200,
-    );
-    if (!closeBtnVisible) {
+    if (!(await this.isModelPickerOpen(page))) {
       await trigger.click();
       await page.waitForTimeout(500);
     }
@@ -133,12 +128,7 @@ export class AiStudioModelManager {
       );
     }
 
-    const closeBtnVisible = await findFirstVisibleLocator(
-      page,
-      AI_STUDIO_SELECTORS.modelSelectorCloseCandidates,
-      200,
-    );
-    if (!closeBtnVisible) {
+    if (!(await this.isModelPickerOpen(page))) {
       await trigger.click();
       await page.waitForTimeout(500);
     }
@@ -158,7 +148,7 @@ export class AiStudioModelManager {
               m.identifier ? `${m.name} (${m.identifier})` : m.name,
             ),
           },
-          remediation: 'Run anti_studio_list_models to inspect currently available models and choose an exact name.',
+          remediation: 'Run anti_studio_config(action="list_models") to inspect currently available models and choose an exact name.',
         },
       );
     }
@@ -171,7 +161,11 @@ export class AiStudioModelManager {
       );
     }
 
-    if (current && current.trim().toLowerCase() === match.name.trim().toLowerCase()) {
+    if (
+      current &&
+      (matchesModelName(current, match.name) ||
+        (match.identifier ? matchesModelName(current, match.identifier) : false))
+    ) {
       await this.closeModelPicker(page, trigger, current);
       logger.info({ requestedModel, selected: current, strategy }, 'Resolved model is already selected');
       return {
@@ -190,26 +184,58 @@ export class AiStudioModelManager {
       );
     }
 
-    await page.waitForTimeout(600);
-    // Ensure panel is closed if selecting didn't auto-close it
-    const stillOpen = (await this.readVisibleModelOptions(page, null)).length > 0;
-    if (stillOpen) {
+    await page.waitForTimeout(400);
+    if (await this.isModelPickerOpen(page)) {
       await this.closeModelPicker(page, trigger, null);
     }
 
-    const verified = (await this.getSelectedModel(page)) ?? match.name;
-    logger.info({ requestedModel, selected: verified, strategy }, 'Selected AI Studio model');
+    const isExpectedSelected = (candidate: string | null): boolean =>
+      Boolean(
+        candidate &&
+          (matchesModelName(candidate, match.name) ||
+            (match.identifier ? matchesModelName(candidate, match.identifier) : false)),
+      );
+
+    let verified = await this.getSelectedModel(page);
+    for (let attempt = 0; attempt < 3 && !isExpectedSelected(verified); attempt++) {
+      await page.waitForTimeout(350);
+      verified = await this.getSelectedModel(page);
+    }
+    if (verified && !isExpectedSelected(verified)) {
+      throw new AntiStudioBridgeError(
+        'SELECTOR_DRIFT',
+        `Clicked model "${match.name}", but AI Studio still shows "${verified}" as selected.`,
+        {
+          details: { requestedModel, expectedModel: match.name, actualModel: verified },
+          remediation: 'Retry or run anti_studio_config(action="list_models") to verify the model name.',
+        },
+      );
+    }
+    const finalModel = verified ?? match.name;
+    logger.info({ requestedModel, selected: finalModel, strategy }, 'Selected AI Studio model');
     return {
-      selectedModel: verified,
+      selectedModel: finalModel,
       strategy,
       ...(warning ? { warning } : {}),
     };
   }
 
+  private async isModelPickerOpen(page: Page): Promise<boolean> {
+    const openContainer = await findFirstVisibleLocator(
+      page,
+      [
+        ...AI_STUDIO_SELECTORS.modelPickerOpenCandidates,
+        ...AI_STUDIO_SELECTORS.modelSelectorCloseCandidates,
+      ],
+      200,
+    );
+    return openContainer !== null;
+  }
+
   private async closeModelPicker(
     page: Page,
     trigger: Awaited<ReturnType<typeof findFirstVisibleLocator>>,
-    currentlySelected: string | null,
+    _currentlySelected: string | null,
   ): Promise<void> {
     const closePanelBtn = await findFirstVisibleLocator(
       page,
@@ -224,7 +250,7 @@ export class AiStudioModelManager {
 
     await page.keyboard.press('Escape').catch(() => undefined);
     await page.waitForTimeout(200);
-    if ((await this.readVisibleModelOptions(page, currentlySelected)).length > 0 && trigger) {
+    if ((await this.isModelPickerOpen(page)) && trigger) {
       await trigger.click().catch(() => undefined);
       await page.waitForTimeout(200);
     }
@@ -283,23 +309,65 @@ export class AiStudioModelManager {
     for (const selector of AI_STUDIO_SELECTORS.modelOptionCandidates) {
       const locator = page.locator(selector);
       const count = await locator.count().catch(() => 0);
-      for (let i = 0; i < Math.min(count, 80); i++) {
+      for (let i = 0; i < Math.min(count, 100); i++) {
         const item = locator.nth(i);
         const visible = await item.isVisible().catch(() => false);
         if (!visible) {
           continue;
         }
-        const rawText = (await item.innerText().catch(() => '')).trim();
-        const parsed = parseModelOptionText(rawText);
-        if (!parsed) {
+        const disabled =
+          (await item.isDisabled().catch(() => false)) ||
+          (await item.getAttribute('aria-disabled').catch(() => null)) === 'true';
+        if (disabled) {
           continue;
         }
-        const exactNameMatch = parsed.name.toLowerCase() === match.name.toLowerCase();
+
+        const rawText = (await item.innerText().catch(() => '')).trim();
+        const parsed = parseModelOptionText(rawText);
+        const elementId = (await item.getAttribute('id').catch(() => null)) ?? '';
+        const idAttrMatches =
+          Boolean(targetIdentifier) &&
+          normalizeModelComparisonKey(elementId).endsWith(
+            normalizeModelComparisonKey(targetIdentifier!),
+          );
+        const exactNameMatch = parsed ? matchesModelName(parsed.name, match.name) : false;
         const exactIdMatch =
           Boolean(targetIdentifier) &&
-          parsed.identifier?.toLowerCase() === targetIdentifier?.toLowerCase();
-        if (exactNameMatch || exactIdMatch) {
-          await item.click();
+          ((parsed?.identifier ? matchesModelName(parsed.identifier, targetIdentifier!) : false) ||
+            idAttrMatches);
+
+        if (!exactNameMatch && !exactIdMatch) {
+          continue;
+        }
+
+        await item.scrollIntoViewIfNeeded({ timeout: 2_000 }).catch(() => undefined);
+        const directClicked = await item
+          .click({ timeout: 4_000 })
+          .then(() => true)
+          .catch(() => false);
+        if (directClicked) {
+          return true;
+        }
+
+        // Retry with force / DOM click in case an inner badge/ripple or sticky header intercepted pointer hit-testing
+        const forceClicked = await item
+          .click({ force: true, timeout: 2_000 })
+          .then(() => true)
+          .catch(() => false);
+        if (forceClicked) {
+          return true;
+        }
+
+        const domClicked = await item
+          .evaluate((el) => {
+            if (el instanceof HTMLElement) {
+              el.click();
+              return true;
+            }
+            return false;
+          })
+          .catch(() => false);
+        if (domClicked) {
           return true;
         }
       }
@@ -364,10 +432,19 @@ function normalizeModelLabel(raw: string): string {
   return first;
 }
 
+export function normalizeModelComparisonKey(value: string): string {
+  return value
+    .trim()
+    .replace(/^models\//i, '')
+    .replace(/[-_/]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
+
 export function matchesModelName(candidate: string, target: string): boolean {
-  const a = candidate.trim().toLowerCase();
-  const b = target.trim().toLowerCase();
-  return a === b || a.includes(b) || b.includes(a);
+  const a = normalizeModelComparisonKey(candidate);
+  const b = normalizeModelComparisonKey(target);
+  return a.length > 0 && a === b;
 }
 
 type ModelTier = 'pro' | 'flash' | 'lite';
@@ -417,10 +494,10 @@ function inferModelTier(text: string): ModelTier | null {
   if (/\b(flash[- ]?lite|lite|mini|nano)\b/i.test(text)) {
     return 'lite';
   }
-  if (/\bflash\b/i.test(text)) {
+  if (/\b(flash|hydrogen)\b/i.test(text)) {
     return 'flash';
   }
-  if (/\b(pro|ultra|neon)\b/i.test(text)) {
+  if (/\b(pro|ultra|neon|carbon)\b/i.test(text)) {
     return 'pro';
   }
   return null;
