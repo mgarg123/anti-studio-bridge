@@ -14,6 +14,7 @@ import {
   type TaskError,
   type TaskRecord,
   type TaskType,
+  type ThinkingLevel,
 } from '@anti-studio-bridge/shared';
 import {
   DEFAULT_CONTEXT_UPLOAD_THRESHOLD_TOKENS,
@@ -105,6 +106,8 @@ export interface PrepareTaskParams {
   strictIncludedOnly?: boolean;
   fileFidelityOverrides?: Map<string, 'skeleton' | 'full'>;
   maxPullRounds?: number | null;
+  selectedModel?: string | null;
+  thinkingLevel?: ThinkingLevel | null;
   focusSymbols?: string[];
   title?: string;
 }
@@ -148,6 +151,10 @@ export class TaskManager {
 
     const settings = this.settingsStore.getSettings();
     const defaults = this.settingsStore.getDefaults();
+    const effectiveSelectedModel =
+      params.selectedModel !== undefined ? params.selectedModel : settings.selectedModel;
+    const effectiveThinkingLevel =
+      params.thinkingLevel !== undefined ? params.thinkingLevel : settings.thinkingLevel;
     const taskId = generateTaskId();
     const repositoryRoot = params.repositoryRoot ?? null;
     const stagedAttachments = this.artifactStore.stageAttachments(taskId, attachmentsInput, {
@@ -238,8 +245,8 @@ export class TaskManager {
       summaryMarkdown = [
         `# Task ${taskId}: ${title}`,
         `- Type: ${params.taskType}`,
-        `- Model: ${settings.selectedModel ?? '(currently active in AI Studio)'}`,
-        `- Thinking: ${settings.thinkingLevel ?? 'Default'}`,
+        `- Model: ${effectiveSelectedModel ?? '(currently active in AI Studio)'}`,
+        `- Thinking: ${effectiveThinkingLevel ?? 'Default'}`,
         ...(stagedAttachments.length > 0 ? [`- Attachments: ${stagedAttachments.length} image(s)`] : []),
         '',
         bundle.summaryMarkdown,
@@ -262,8 +269,8 @@ export class TaskManager {
       summaryMarkdown = [
         `# Task ${taskId}: ${title}`,
         `- Type: ${params.taskType}`,
-        `- Model: ${settings.selectedModel ?? '(currently active in AI Studio)'}`,
-        `- Thinking: ${settings.thinkingLevel ?? 'Default'}`,
+        `- Model: ${effectiveSelectedModel ?? '(currently active in AI Studio)'}`,
+        `- Thinking: ${effectiveThinkingLevel ?? 'Default'}`,
         ...(stagedAttachments.length > 0 ? [`- Attachments: ${stagedAttachments.length} image(s)`] : []),
         `- Estimated prompt tokens: ~${estimatedTokens} (estimated)`,
       ].join('\n');
@@ -339,8 +346,8 @@ export class TaskManager {
       taskType: params.taskType,
       promptText,
       attachments: attachmentFingerprints,
-      selectedModel: settings.selectedModel,
-      thinkingLevel: settings.thinkingLevel,
+      selectedModel: effectiveSelectedModel,
+      thinkingLevel: effectiveThinkingLevel,
       systemInstructions: this.settingsStore.resolveEffectiveSystemInstructions(settings),
     });
 
@@ -351,8 +358,8 @@ export class TaskManager {
         title,
         description: params.taskDescription,
         repositoryRoot,
-        selectedModel: settings.selectedModel,
-        thinkingLevel: settings.thinkingLevel,
+        selectedModel: effectiveSelectedModel,
+        thinkingLevel: effectiveThinkingLevel,
         presetName: settings.presetName,
         systemProfileId: settings.systemProfileId,
         promptPath: artifactPaths.promptPath,
@@ -411,7 +418,11 @@ export class TaskManager {
     };
   }
 
-  public beginSubmission(taskId: string, forceResubmit = false): TaskRecord {
+  public beginSubmission(
+    taskId: string,
+    forceResubmit = false,
+    overrides?: { selectedModel?: string | null; thinkingLevel?: ThinkingLevel | null },
+  ): TaskRecord {
     const task = this.taskStore.getTaskOrThrow(taskId);
 
     if (
@@ -453,6 +464,8 @@ export class TaskManager {
 
     const submitting = this.taskStore.transitionTask(task.id, 'SUBMITTING', {
       message: 'Submitting task to Google AI Studio',
+      ...(overrides?.selectedModel !== undefined ? { selectedModel: overrides.selectedModel } : {}),
+      ...(overrides?.thinkingLevel !== undefined ? { thinkingLevel: overrides.thinkingLevel } : {}),
     });
     this.artifactStore.syncTaskSnapshot(submitting);
     return submitting;

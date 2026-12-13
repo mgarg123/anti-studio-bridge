@@ -64,10 +64,46 @@ function createProgressSender(toolCtx?: ToolProgressContext) {
   return { progressToken, sendProgress };
 }
 
+function resolveExplicitTaskOverrides(input: {
+  model?: string | null | undefined;
+  selected_model?: string | null | undefined;
+  selectedModel?: string | null | undefined;
+  thinking_level?: z.infer<typeof PrepareTaskInputSchema>['thinking_level'];
+  thinkingLevel?: z.infer<typeof PrepareTaskInputSchema>['thinkingLevel'];
+}): {
+  selectedModel?: string | null;
+  thinkingLevel?: z.infer<typeof PrepareTaskInputSchema>['thinking_level'];
+} {
+  const modelCandidates = [input.model, input.selected_model, input.selectedModel].filter(
+    (v) => v !== undefined,
+  );
+  if (modelCandidates.length > 1 && new Set(modelCandidates).size > 1) {
+    throw new AntiStudioBridgeError(
+      'INVALID_INPUT',
+      `Conflicting model override parameters: ${modelCandidates.map((m) => JSON.stringify(m)).join(' vs ')}.`,
+    );
+  }
+  const thinkingCandidates = [input.thinking_level, input.thinkingLevel].filter(
+    (v) => v !== undefined,
+  );
+  if (thinkingCandidates.length > 1 && new Set(thinkingCandidates).size > 1) {
+    throw new AntiStudioBridgeError(
+      'INVALID_INPUT',
+      `Conflicting thinking_level override parameters: ${thinkingCandidates.map((t) => JSON.stringify(t)).join(' vs ')}.`,
+    );
+  }
+
+  return {
+    ...(modelCandidates.length > 0 ? { selectedModel: modelCandidates[0]! } : {}),
+    ...(thinkingCandidates.length > 0 ? { thinkingLevel: thinkingCandidates[0]! } : {}),
+  };
+}
+
 function prepareTaskWithRouting(
   ctx: Pick<AiStudioRuntimeContext, 'settingsStore' | 'taskManager'>,
   input: z.infer<typeof PrepareTaskInputSchema>,
 ) {
+  const overrides = resolveExplicitTaskOverrides(input);
   let routingDecision = null;
   let effectiveBudget = input.context_budget;
 
@@ -114,6 +150,8 @@ function prepareTaskWithRouting(
     sliceLargeFiles: input.slice_large_files,
     strictIncludedOnly: input.strict_included_only,
     ...(input.max_pull_rounds !== undefined ? { maxPullRounds: input.max_pull_rounds } : {}),
+    ...(overrides.selectedModel !== undefined ? { selectedModel: overrides.selectedModel } : {}),
+    ...(overrides.thinkingLevel !== undefined ? { thinkingLevel: overrides.thinkingLevel } : {}),
     ...(input.focus_symbols ? { focusSymbols: input.focus_symbols } : {}),
     ...(input.title ? { title: input.title } : {}),
   });
@@ -604,7 +642,8 @@ export function registerTaskTools(server: McpServer, ctx: AiStudioRuntimeContext
     },
     async (input, toolCtx) => {
       try {
-        const task = ctx.taskManager.beginSubmission(input.task_id, input.force_resubmit);
+        const overrides = resolveExplicitTaskOverrides(input);
+        const task = ctx.taskManager.beginSubmission(input.task_id, input.force_resubmit, overrides);
         const orchestrator = new TaskOrchestrator(
           ctx.taskStore,
           ctx.artifactStore,

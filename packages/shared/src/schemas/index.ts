@@ -107,7 +107,7 @@ export const AttachmentInputItemSchema = z.union([
 ]);
 export type AttachmentInputItem = z.infer<typeof AttachmentInputItemSchema>;
 
-export const PrepareTaskInputSchema = z.object({
+const PrepareTaskBaseShape = {
   task_description: z
     .string()
     .max(100_000)
@@ -139,6 +139,35 @@ export const PrepareTaskInputSchema = z.object({
     .describe(
       'Optional HTTP(S) reference URLs to include in the prompt and auto-enable AI Studio URL Context.',
     ),
+  model: z
+    .string()
+    .min(1)
+    .max(200)
+    .nullable()
+    .optional()
+    .describe(
+      'Optional model name/identifier or capability alias override for this task (e.g. "gemini-4-neon", "gemini-4-hydrogen", "auto:best-pro").',
+    ),
+  selected_model: z
+    .string()
+    .min(1)
+    .max(200)
+    .nullable()
+    .optional()
+    .describe('Alias for model override for this task.'),
+  selectedModel: z
+    .string()
+    .min(1)
+    .max(200)
+    .nullable()
+    .optional()
+    .describe('CamelCase alias for model override for this task.'),
+  thinking_level: ThinkingLevelSchema.nullable()
+    .optional()
+    .describe('Optional thinking level override for this task ("Low" | "Medium" | "High" | "Extra High").'),
+  thinkingLevel: ThinkingLevelSchema.nullable()
+    .optional()
+    .describe('CamelCase alias for thinking_level override for this task.'),
   context_budget: z.number().int().positive().max(1_000_000).optional(),
   context_upload_threshold_tokens: z
     .number()
@@ -190,7 +219,9 @@ export const PrepareTaskInputSchema = z.object({
     .optional()
     .describe('Optional symbol names or identifiers to prioritize during context ranking and slicing.'),
   title: z.string().min(1).max(200).optional(),
-});
+};
+
+export const PrepareTaskInputSchema = z.object(PrepareTaskBaseShape).strict();
 
 export const SubmitTaskInputSchema = z.object({
   task_id: z.string().min(1).max(128),
@@ -216,7 +247,12 @@ export const SubmitTaskInputSchema = z.object({
     .nullable()
     .optional()
     .describe('Override maximum autonomous context pull rounds for this submission (0 disables; null = unlimited).'),
-});
+  model: PrepareTaskBaseShape.model,
+  selected_model: PrepareTaskBaseShape.selected_model,
+  selectedModel: PrepareTaskBaseShape.selectedModel,
+  thinking_level: PrepareTaskBaseShape.thinking_level,
+  thinkingLevel: PrepareTaskBaseShape.thinkingLevel,
+}).strict();
 
 export const TaskIdInputSchema = z.object({
   task_id: z.string().min(1).max(128),
@@ -614,7 +650,8 @@ export const PatchToolInputSchema = z.object({
 });
 export type PatchToolInput = z.infer<typeof PatchToolInputSchema>;
 
-export const DelegateTaskInputSchema = PrepareTaskInputSchema.extend({
+export const DelegateTaskInputSchema = z.object({
+  ...PrepareTaskBaseShape,
   auto_route: z
     .boolean()
     .default(true)
@@ -636,5 +673,5 @@ export const DelegateTaskInputSchema = PrepareTaskInputSchema.extend({
     .boolean()
     .default(false)
     .describe('If true and a diff is detected, include raw unified diff text in the automatic patch preview.'),
-});
+}).strict();
 export type DelegateTaskInput = z.infer<typeof DelegateTaskInputSchema>;

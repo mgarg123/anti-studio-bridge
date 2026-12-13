@@ -7,6 +7,8 @@ import {
   ConfigToolInputSchema,
   DelegateTaskInputSchema,
   PatchToolInputSchema,
+  PrepareTaskInputSchema,
+  SubmitTaskInputSchema,
   TasksToolInputSchema,
   resolveAntiStudioPaths,
 } from '../../packages/shared/src/index.js';
@@ -281,6 +283,18 @@ describe('MCP Tool Consolidation', () => {
     expect(DelegateTaskInputSchema.parse({ max_pull_rounds: 0 }).max_pull_rounds).toBe(0);
     expect(DelegateTaskInputSchema.parse({}).max_pull_rounds).toBeUndefined();
 
+    // Strict schema rejects unknown keys instead of silently stripping them
+    expect(() => DelegateTaskInputSchema.parse({ unknown_flag: true })).toThrow();
+    expect(() => PrepareTaskInputSchema.parse({ unknown_flag: true })).toThrow();
+    expect(() => SubmitTaskInputSchema.parse({ task_id: 't1', unknown_flag: true })).toThrow();
+    expect(
+      SubmitTaskInputSchema.parse({
+        task_id: 't1',
+        model: 'gemini-4-hydrogen',
+        thinking_level: 'Extra High',
+      }).model,
+    ).toBe('gemini-4-hydrogen');
+
     const models = (await executeConfigTool(
       ctx,
       ConfigToolInputSchema.parse({ action: 'list_models' }),
@@ -532,5 +546,77 @@ describe('MCP Tool Consolidation', () => {
     });
     expect(tightBundle.calibratedBudgetTokens).toBeLessThan(looseBundle.calibratedBudgetTokens!);
     expect(tightBundle.manifest.estimatedTokens).toBeLessThan(looseBundle.manifest.estimatedTokens);
+  });
+
+  it('honors per-task model and thinking_level overrides in anti_studio_delegate even with auto_route and previous_task_id', async () => {
+    const { repoDir } = createFixtureRepo();
+    const ctx = createRuntime('Override succeeded');
+    ctx.settingsStore.updateSettings({ selectedModel: 'gemini-4-neon', thinkingLevel: 'High' });
+
+    const seenRequests: Array<{ requestedModel: string | null; thinkingLevel: string | null }> = [];
+    const origExecute = ctx.browserClient.executePrompt.bind(ctx.browserClient);
+    ctx.browserClient.executePrompt = async (req, onStarted, onPhase) => {
+      seenRequests.push({ requestedModel: req.requestedModel, thinkingLevel: req.thinkingLevel });
+      return origExecute(req, onStarted, onPhase);
+    };
+
+    const first = await executeDelegateTask(
+      ctx,
+      DelegateTaskInputSchema.parse({
+        task_description: 'Initial turn on default Neon',
+        task_type: 'code_generation',
+        repository_root: repoDir,
+        allow_dirty: true,
+      }),
+    );
+    expect(seenRequests[0]).toEqual({ requestedModel: 'gemini-4-neon', thinkingLevel: 'High' });
+
+    // Follow-up in same thread overriding model + thinking_level directly on delegate
+    const followUp = await executeDelegateTask(
+      ctx,
+      DelegateTaskInputSchema.parse({
+        task_description: 'Switch to Hydrogen Extra High for this follow-up',
+        task_type: 'code_generation',
+        repository_root: repoDir,
+        previous_task_id: String(first['task_id']),
+        model: 'gemini-4-hydrogen',
+        thinking_level: 'Extra High',
+        auto_route: true,
+        allow_dirty: true,
+      }),
+    );
+    expect(followUp['status']).toBe('COMPLETED');
+    expect(seenRequests[1]).toEqual({ requestedModel: 'gemini-4-hydrogen', thinkingLevel: 'Extra High' });
+    // Persisted global settings remain unchanged
+    expect(ctx.settingsStore.getSettings().selectedModel).toBe('gemini-4-neon');
+
+    // Conflicting model aliases reject cleanly
+    await expect(
+      executeDelegateTask(
+        ctx,
+        DelegateTaskInputSchema.parse({
+          task_description: 'Conflict check',
+          repository_root: repoDir,
+          model: 'gemini-4-hydrogen',
+          selected_model: 'gemini-4-neon',
+        }),
+      ),
+    ).rejects.toThrow(/Conflicting model override/i);
+
+    // Resubmitting a prepared/failed task via beginSubmission overrides model & thinkingLevel
+    const prepared = ctx.taskManager.prepareTask({
+      taskDescription: 'Prepare on Neon',
+      taskType: 'debugging',
+      repositoryRoot: repoDir,
+      selectedModel: 'gemini-4-neon',
+      thinkingLevel: 'High',
+    });
+    ctx.taskManager.failTask(prepared.task.id, { code: 'RATE_LIMITED', message: '429' });
+    const resubmitted = ctx.taskManager.beginSubmission(prepared.task.id, true, {
+      selectedModel: 'gemini-4-hydrogen',
+      thinkingLevel: 'Extra High',
+    });
+    expect(resubmitted.selectedModel).toBe('gemini-4-hydrogen');
+    expect(resubmitted.thinkingLevel).toBe('Extra High');
   });
 });
